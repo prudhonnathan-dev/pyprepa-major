@@ -1,0 +1,11 @@
+{
+  "name": "pyprepa-major",
+  "version": "1.0.0",
+  "description": "Plateforme interactive complète pour majorer en Python en prépa (CPGE) : 12 chapitres, 206 exercices de concours, 12 mini-jeux jouables, 30 défis de débogage et interpréteur Python 3 embarqué.",
+  "scripts": {
+    "test": "node test/verify_all.js",
+    "build": "node build.js"
+  },
+  "keywords": ["python", "cpge", "prepa", "concours", "algorithmique", "education"],
+  "license": "MIT"
+}
