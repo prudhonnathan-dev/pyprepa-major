@@ -318,6 +318,8 @@ print(P)
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     if (!hasBlockHtml) {
       s = s.replace(/\n/g, '<br>');
+    } else if (s.includes('<table')) {
+      s = s.replace(/<table/g, '<div class="table-scroll"><table').replace(/<\/table>/g, '</table></div>');
     }
     // Restore tokens
     s = s.replace(/@@TOK(\d+)@@/g, (_, i) => tokens[Number(i)]);
@@ -429,6 +431,19 @@ print(P)
   // ============================================================
 
   function createCodeEditor(mountEl, initialCode, { onChange, onRun, height = '240px' } = {}) {
+    const quickKeys = [
+      { label: '⇥ Tab', ins: '    ', move: 4 },
+      { label: ':', ins: ':', move: 1 },
+      { label: '( )', ins: '()', move: 1 },
+      { label: '[ ]', ins: '[]', move: 1 },
+      { label: '{ }', ins: '{}', move: 1 },
+      { label: '=', ins: ' = ', move: 3 },
+      { label: '==', ins: ' == ', move: 4 },
+      { label: '_', ins: '_', move: 1 },
+      { label: '" "', ins: '""', move: 1 },
+      { label: '#', ins: '# ', move: 2 },
+      { label: 'return', ins: 'return ', move: 7 }
+    ];
     mountEl.innerHTML = `
       <div class="py-editor" style="min-height:${height}">
         <div class="py-gutter" aria-hidden="true"></div>
@@ -437,11 +452,29 @@ print(P)
           <textarea class="py-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
         </div>
       </div>
+      <div class="py-quick-keys" aria-label="Raccourcis clavier Python">
+        ${quickKeys.map((k, idx) => `<button class="qk-btn" data-qki="${idx}" type="button">${escapeHtml(k.label)}</button>`).join('')}
+      </div>
     `;
     const gutter = mountEl.querySelector('.py-gutter');
     const pre = mountEl.querySelector('.py-highlight');
     const ta = mountEl.querySelector('.py-textarea');
     let errorLine = null;
+
+    mountEl.querySelectorAll('.qk-btn').forEach(btn => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.onclick = () => {
+        const k = quickKeys[Number(btn.dataset.qki)];
+        const start = ta.selectionStart, end = ta.selectionEnd;
+        const val = ta.value;
+        ta.value = val.slice(0, start) + k.ins + val.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + k.move;
+        ta.focus();
+        errorLine = null;
+        sync();
+        if (onChange) onChange(ta.value);
+      };
+    });
 
     function sync() {
       const val = ta.value;
@@ -720,9 +753,12 @@ print(P)
     },
     selectedConcoursId: CONCOURS[0] ? CONCOURS[0].id : 'cc001',
     concoursMobileView: 'list', // 'list' | 'editor'
+    concoursFiltersOpen: false,
     laboSub: 'games',        // 'games' | 'bugs' | 'quiz'
     selectedGameId: ACTIVITIES.games[0] ? ACTIVITIES.games[0].id : null,
+    gameMobilePane: 'code',  // 'code' | 'board'
     selectedBugId: ACTIVITIES.debugs[0] ? ACTIVITIES.debugs[0].id : null,
+    bugMobileView: 'list',   // 'list' | 'editor'
     bugCategory: 'Tous',
     quizFilter: 'Tous',
     quizIdx: 0,
@@ -821,10 +857,14 @@ print(P)
 
         <div class="cours-content">
           <div class="mobile-ch-select">
-            <label for="mob-ch">Chapitre :</label>
-            <select id="mob-ch">
-              ${COURSE.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}>Ch.${c.num} — ${escapeHtml(c.title)} (${c.level})</option>`).join('')}
+            <button class="mob-ch-arrow" id="mob-ch-prev" type="button" ${chIdx === 0 ? 'disabled' : ''} aria-label="Chapitre précédent">◀</button>
+            <select id="mob-ch" aria-label="Choisir un chapitre">
+              ${COURSE.map(c => {
+                const done = c.exercises.filter(e => progress.solved[e.id]).length;
+                return `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}>Ch.${c.num} — ${escapeHtml(c.title)} (${done}/${c.exercises.length})</option>`;
+              }).join('')}
             </select>
+            <button class="mob-ch-arrow" id="mob-ch-next" type="button" ${chIdx === COURSE.length - 1 ? 'disabled' : ''} aria-label="Chapitre suivant">▶</button>
           </div>
 
           <header class="ch-banner" style="--ch-c:${ch.color}">
@@ -860,7 +900,7 @@ print(P)
 
           <div class="ch-nav-footer">
             ${chIdx > 0 ? `<button class="btn-secondary" id="prev-ch" type="button">← Ch.${COURSE[chIdx - 1].num} : ${escapeHtml(COURSE[chIdx - 1].title)}</button>` : '<span></span>'}
-            ${chIdx < COURSE.length - 1 ? `<button class="btn-primary-sm" id="next-ch" type="button">Ch.${COURSE[chIdx + 1].num} : ${escapeHtml(COURSE[chIdx + 1].title)} →</button>` : `<button class="btn-primary-sm" id="go-concours" type="button">Passer à la Banque Concours (205 exos) →</button>`}
+            ${chIdx < COURSE.length - 1 ? `<button class="btn-primary-sm" id="next-ch" type="button">Ch.${COURSE[chIdx + 1].num} : ${escapeHtml(COURSE[chIdx + 1].title)} →</button>` : `<button class="btn-primary-sm" id="go-concours" type="button">Passer à la Banque Concours (${CONCOURS.length} exos) →</button>`}
           </div>
         </div>
       </div>
@@ -871,7 +911,11 @@ print(P)
       btn.onclick = () => { state.chapterId = btn.dataset.ch; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
     });
     const mobSel = main.querySelector('#mob-ch');
-    if (mobSel) mobSel.onchange = () => { state.chapterId = mobSel.value; state.courseExIdx = 0; renderCoursTab(main); };
+    if (mobSel) mobSel.onchange = () => { state.chapterId = mobSel.value; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
+    const mobPrev = main.querySelector('#mob-ch-prev');
+    if (mobPrev && chIdx > 0) mobPrev.onclick = () => { state.chapterId = COURSE[chIdx - 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
+    const mobNext = main.querySelector('#mob-ch-next');
+    if (mobNext && chIdx < COURSE.length - 1) mobNext.onclick = () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
 
     // Bind live snippet execution inside course
     main.querySelectorAll('[data-run-sec]').forEach(btn => {
@@ -955,16 +999,19 @@ print(P)
     if (activeEx) state.selectedConcoursId = activeEx.id;
 
     const solvedConcours = CONCOURS.filter(e => progress.solved[e.id]).length;
+    const activeExtraFilters = (state.concoursFilter.theme !== 'Tous' ? 1 : 0)
+      + (state.concoursFilter.diff !== 'Tous' ? 1 : 0)
+      + (state.concoursFilter.status !== 'Tous' ? 1 : 0);
 
     main.innerHTML = `
       <div class="concours-wrap">
-        <div class="concours-top-bar">
+        <div class="concours-top-bar ${state.concoursMobileView === 'editor' ? 'mob-compact-bar' : ''}">
           <div class="concours-hero-row">
             <div>
-              <h1 class="page-h1">Banque d'Annales &amp; Exercices Concours <span class="count-pill">${CONCOURS.length} exercices</span></h1>
-              <p class="page-sub">Entraînement intensif X-ENS, Mines-Ponts, Centrale-Supélec, CCINP, e3a, PT, Agro-Véto &amp; BCE — <strong id="cc-solved-cnt">${solvedConcours}/${CONCOURS.length}</strong> validés.</p>
+              <h1 class="page-h1">Banque Concours <span class="count-pill">${CONCOURS.length} exercices</span></h1>
+              <p class="page-sub">X-ENS, Mines-Ponts, Centrale, CCINP, e3a, PT, Agro-Véto &amp; BCE — <strong id="cc-solved-cnt">${solvedConcours}/${CONCOURS.length}</strong> validés.</p>
             </div>
-            <button class="btn-amber" id="btn-rand-concours" type="button">🎲 Exercice aléatoire</button>
+            <button class="btn-amber" id="btn-rand-concours" type="button">🎲 Aléatoire</button>
           </div>
 
           <div class="concours-chips">
@@ -979,23 +1026,31 @@ print(P)
             }).join('')}
           </div>
 
-          <div class="concours-controls">
-            <input type="search" id="cc-search" class="search-input" placeholder="Rechercher (ex : Dijkstra, Gauss, Kadane, ABR, DP)..." value="${escapeHtml(state.concoursFilter.search)}" />
-            <select id="cc-theme" class="filter-select">
-              ${themesList.map(t => `<option value="${escapeHtml(t)}" ${state.concoursFilter.theme === t ? 'selected' : ''}>Thème : ${escapeHtml(t)}</option>`).join('')}
-            </select>
-            <select id="cc-diff" class="filter-select">
-              <option value="Tous" ${state.concoursFilter.diff === 'Tous' ? 'selected' : ''}>Difficulté : Toutes</option>
-              <option value="1" ${state.concoursFilter.diff === '1' ? 'selected' : ''}>★ Facile</option>
-              <option value="2" ${state.concoursFilter.diff === '2' ? 'selected' : ''}>★★ Classique</option>
-              <option value="3" ${state.concoursFilter.diff === '3' ? 'selected' : ''}>★★★ Difficile</option>
-              <option value="4" ${state.concoursFilter.diff === '4' ? 'selected' : ''}>★★★★ Expert X-ENS</option>
-            </select>
-            <select id="cc-status" class="filter-select">
-              <option value="Tous" ${state.concoursFilter.status === 'Tous' ? 'selected' : ''}>Statut : Tous</option>
-              <option value="todo" ${state.concoursFilter.status === 'todo' ? 'selected' : ''}>À faire</option>
-              <option value="done" ${state.concoursFilter.status === 'done' ? 'selected' : ''}>Réussis ✓</option>
-            </select>
+          <div class="concours-controls ${state.concoursFiltersOpen ? 'filters-open' : ''}">
+            <div class="cc-search-row">
+              <input type="search" id="cc-search" class="search-input" placeholder="Rechercher (ex : Dijkstra, Gauss, ABR, DP)..." value="${escapeHtml(state.concoursFilter.search)}" />
+              <button class="btn-filter-toggle ${state.concoursFiltersOpen || activeExtraFilters ? 'has-active' : ''}" id="cc-toggle-filters" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>
+                Filtres${activeExtraFilters ? ` (${activeExtraFilters})` : ''}
+              </button>
+            </div>
+            <div class="cc-extra-filters">
+              <select id="cc-theme" class="filter-select">
+                ${themesList.map(t => `<option value="${escapeHtml(t)}" ${state.concoursFilter.theme === t ? 'selected' : ''}>Thème : ${escapeHtml(t)}</option>`).join('')}
+              </select>
+              <select id="cc-diff" class="filter-select">
+                <option value="Tous" ${state.concoursFilter.diff === 'Tous' ? 'selected' : ''}>Difficulté : Toutes</option>
+                <option value="1" ${state.concoursFilter.diff === '1' ? 'selected' : ''}>★ Facile</option>
+                <option value="2" ${state.concoursFilter.diff === '2' ? 'selected' : ''}>★★ Classique</option>
+                <option value="3" ${state.concoursFilter.diff === '3' ? 'selected' : ''}>★★★ Difficile</option>
+                <option value="4" ${state.concoursFilter.diff === '4' ? 'selected' : ''}>★★★★ Expert X-ENS</option>
+              </select>
+              <select id="cc-status" class="filter-select">
+                <option value="Tous" ${state.concoursFilter.status === 'Tous' ? 'selected' : ''}>Statut : Tous</option>
+                <option value="todo" ${state.concoursFilter.status === 'todo' ? 'selected' : ''}>À faire</option>
+                <option value="done" ${state.concoursFilter.status === 'done' ? 'selected' : ''}>Réussis ✓</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -1035,26 +1090,33 @@ print(P)
 
     // Bind filters
     main.querySelectorAll('[data-cf]').forEach(b => {
-      b.onclick = () => { state.concoursFilter.concours = b.dataset.cf; renderConcoursTab(main); };
+      b.onclick = () => { state.concoursFilter.concours = b.dataset.cf; state.concoursMobileView = 'list'; renderConcoursTab(main); };
     });
+    const toggleBtn = main.querySelector('#cc-toggle-filters');
+    if (toggleBtn) toggleBtn.onclick = () => {
+      state.concoursFiltersOpen = !state.concoursFiltersOpen;
+      main.querySelector('.concours-controls').classList.toggle('filters-open', state.concoursFiltersOpen);
+    };
     const searchEl = main.querySelector('#cc-search');
     searchEl.oninput = () => {
       state.concoursFilter.search = searchEl.value;
       renderConcoursListOnly(main);
     };
-    main.querySelector('#cc-theme').onchange = (e) => { state.concoursFilter.theme = e.target.value; renderConcoursTab(main); };
-    main.querySelector('#cc-diff').onchange = (e) => { state.concoursFilter.diff = e.target.value; renderConcoursTab(main); };
-    main.querySelector('#cc-status').onchange = (e) => { state.concoursFilter.status = e.target.value; renderConcoursTab(main); };
+    main.querySelector('#cc-theme').onchange = (e) => { state.concoursFilter.theme = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
+    main.querySelector('#cc-diff').onchange = (e) => { state.concoursFilter.diff = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
+    main.querySelector('#cc-status').onchange = (e) => { state.concoursFilter.status = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
     main.querySelector('#btn-rand-concours').onclick = () => {
       const pool = filtered.length ? filtered : CONCOURS;
       const pick = pool[Math.floor(Math.random() * pool.length)];
       state.selectedConcoursId = pick.id;
       state.concoursMobileView = 'editor';
       renderConcoursTab(main);
+      window.scrollTo(0, 0);
     };
     main.querySelector('#cc-mob-back').onclick = () => {
       state.concoursMobileView = 'list';
       renderConcoursTab(main);
+      window.scrollTo(0, 0);
     };
 
     bindConcoursListClicks(main, filtered);
@@ -1113,6 +1175,8 @@ print(P)
         const ex = CONCOURS.find(e => e.id === state.selectedConcoursId);
         main.querySelectorAll('[data-ccid]').forEach(x => x.classList.toggle('active', x.dataset.ccid === state.selectedConcoursId));
         main.querySelector('.concours-split').className = 'concours-split view-editor';
+        const topBar = main.querySelector('.concours-top-bar');
+        if (topBar) topBar.classList.add('mob-compact-bar');
         const curIdx = filtered.findIndex(e => e.id === ex.id);
         mountExerciseStudio(main.querySelector('#cc-studio-mount'), ex, {
           editorHeight: '250px',
@@ -1123,8 +1187,10 @@ print(P)
           onNext: filtered.length > 1 ? () => {
             state.selectedConcoursId = filtered[(curIdx + 1) % filtered.length].id;
             renderConcoursTab(main);
+            window.scrollTo(0, 0);
           } : null
         });
+        if (window.innerWidth <= 980) window.scrollTo(0, 0);
       };
     });
   }
@@ -1147,9 +1213,9 @@ print(P)
             <p class="page-sub">Apprenez en créant de vrais jeux interactifs en Python, en traquant les pièges classiques CPGE et en affûtant vos réflexes.</p>
           </div>
           <div class="labo-subtabs">
-            <button class="subtab-btn ${state.laboSub === 'games' ? 'active' : ''}" data-sub="games" style="--st-c:#0d9488" type="button">🎮 Mini-Jeux Jouables <span>${gamesSolved}/${ACTIVITIES.games.length}</span></button>
-            <button class="subtab-btn ${state.laboSub === 'bugs' ? 'active' : ''}" data-sub="bugs" style="--st-c:#e11d48" type="button">🐛 Chasse aux Bugs <span>${bugsSolved}/${ACTIVITIES.debugs.length}</span></button>
-            <button class="subtab-btn ${state.laboSub === 'quiz' ? 'active' : ''}" data-sub="quiz" style="--st-c:#d97706" type="button">⚡ Défis Flash <span>${quizSolved}/${ACTIVITIES.quizzes.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'games' ? 'active' : ''}" data-sub="games" style="--st-c:#0d9488" type="button">🎮 Mini-Jeux <span>${gamesSolved}/${ACTIVITIES.games.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'bugs' ? 'active' : ''}" data-sub="bugs" style="--st-c:#e11d48" type="button">🐛 Bugs <span>${bugsSolved}/${ACTIVITIES.debugs.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'quiz' ? 'active' : ''}" data-sub="quiz" style="--st-c:#d97706" type="button">⚡ Quiz Flash <span>${quizSolved}/${ACTIVITIES.quizzes.length}</span></button>
           </div>
         </div>
         <div id="labo-body"></div>
@@ -1188,7 +1254,12 @@ print(P)
         <strong>🎮 ${escapeHtml(game.title)}</strong> — ${formatProse(game.tagline)}
       </div>
 
-      <div class="game-split">
+      <div class="mobile-game-switch" style="--gc:${game.color}">
+        <button class="mgs-btn ${state.gameMobilePane === 'code' ? 'active' : ''}" data-gp="code" type="button">💻 Code Python</button>
+        <button class="mgs-btn ${state.gameMobilePane === 'board' ? 'active' : ''}" data-gp="board" type="button">🎮 Plateau de jeu</button>
+      </div>
+
+      <div class="game-split mob-pane-${state.gameMobilePane}">
         <div id="game-code-pane"></div>
         <div class="game-board-pane" id="game-board-pane"></div>
       </div>
@@ -1196,6 +1267,13 @@ print(P)
 
     container.querySelectorAll('[data-gid]').forEach(b => {
       b.onclick = () => { state.selectedGameId = b.dataset.gid; renderGamesSub(container); };
+    });
+    container.querySelectorAll('[data-gp]').forEach(b => {
+      b.onclick = () => {
+        state.gameMobilePane = b.dataset.gp;
+        container.querySelectorAll('[data-gp]').forEach(x => x.classList.toggle('active', x.dataset.gp === state.gameMobilePane));
+        container.querySelector('.game-split').className = `game-split mob-pane-${state.gameMobilePane}`;
+      };
     });
 
     const gIdx = ACTIVITIES.games.indexOf(game);
@@ -1223,10 +1301,10 @@ print(P)
     state.selectedBugId = bug.id;
 
     container.innerHTML = `
-      <div class="bug-cat-bar">
+      <div class="bug-cat-bar ${state.bugMobileView === 'editor' ? 'mob-hide-on-edit' : ''}">
         ${cats.map(c => `<button class="c-chip ${state.bugCategory === c ? 'active' : ''}" data-bcat="${escapeHtml(c)}" style="--cc:#e11d48" type="button">${escapeHtml(c)}</button>`).join('')}
       </div>
-      <div class="bugs-split">
+      <div class="bugs-split view-${state.bugMobileView}">
         <div class="bugs-list">
           ${filtered.map(d => `
             <button class="cc-item ${d.id === bug.id ? 'active' : ''} ${progress.solved[d.id] ? 'is-done' : ''}" data-bid="${d.id}" style="--cc:#e11d48" type="button">
@@ -1239,16 +1317,26 @@ print(P)
             </button>
           `).join('')}
         </div>
-        <div id="bug-studio-mount"></div>
+        <div class="bugs-studio-pane">
+          <button class="btn-back-mobile" id="bug-mob-back" type="button">← Retour aux bugs (${filtered.length})</button>
+          <div id="bug-studio-mount"></div>
+        </div>
       </div>
     `;
 
     container.querySelectorAll('[data-bcat]').forEach(b => {
-      b.onclick = () => { state.bugCategory = b.dataset.bcat; renderBugsSub(container); };
+      b.onclick = () => { state.bugCategory = b.dataset.bcat; state.bugMobileView = 'list'; renderBugsSub(container); };
     });
     container.querySelectorAll('[data-bid]').forEach(b => {
-      b.onclick = () => { state.selectedBugId = b.dataset.bid; renderBugsSub(container); };
+      b.onclick = () => {
+        state.selectedBugId = b.dataset.bid;
+        state.bugMobileView = 'editor';
+        renderBugsSub(container);
+        if (window.innerWidth <= 980) window.scrollTo(0, 0);
+      };
     });
+    const backBtn = container.querySelector('#bug-mob-back');
+    if (backBtn) backBtn.onclick = () => { state.bugMobileView = 'list'; renderBugsSub(container); window.scrollTo(0, 0); };
 
     const bIdx = filtered.indexOf(bug);
     mountExerciseStudio(container.querySelector('#bug-studio-mount'), bug, {
@@ -1262,6 +1350,7 @@ print(P)
       onNext: filtered.length > 1 ? () => {
         state.selectedBugId = filtered[(bIdx + 1) % filtered.length].id;
         renderBugsSub(container);
+        if (window.innerWidth <= 980) window.scrollTo(0, 0);
       } : null,
       nextLabel: 'Bug suivant →'
     });
@@ -1519,10 +1608,11 @@ print(P)
 
   function switchTab(tabName) {
     state.tab = tabName;
-    document.querySelectorAll('.nav-tab').forEach(btn => {
+    document.querySelectorAll('.nav-tab, .mob-nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     renderActiveTab();
+    window.scrollTo(0, 0);
   }
 
   function renderActiveTab() {
@@ -1536,6 +1626,7 @@ print(P)
 
   function init() {
     const root = document.getElementById('app');
+    const laboTotal = ACTIVITIES.games.length + ACTIVITIES.debugs.length + ACTIVITIES.quizzes.length;
     root.innerHTML = `
       <header class="top-nav">
         <div class="top-nav-inner">
@@ -1561,7 +1652,7 @@ print(P)
               <span class="nt-ico">🏆</span><span>Banque Concours</span><span class="nt-cnt">${CONCOURS.length}</span>
             </button>
             <button class="nav-tab" data-tab="labo" style="--nt-c:#e11d48" type="button">
-              <span class="nt-ico">🎮</span><span>Labo &amp; Jeux</span><span class="nt-cnt">${ACTIVITIES.games.length + ACTIVITIES.debugs.length + ACTIVITIES.quizzes.length}</span>
+              <span class="nt-ico">🎮</span><span>Labo &amp; Jeux</span><span class="nt-cnt">${laboTotal}</span>
             </button>
             <button class="nav-tab" data-tab="sandbox" style="--nt-c:#0284c7" type="button">
               <span class="nt-ico">⚡</span><span>Bac à sable</span>
@@ -1573,9 +1664,24 @@ print(P)
       </header>
 
       <main id="app-main" class="app-main"></main>
+
+      <nav class="mobile-bottom-nav" aria-label="Navigation mobile">
+        <button class="mob-nav-btn active" data-tab="cours" style="--nt-c:#2563eb" type="button">
+          <span class="mnb-ico">📘</span><span class="mnb-lbl">Cours</span>
+        </button>
+        <button class="mob-nav-btn" data-tab="concours" style="--nt-c:#059669" type="button">
+          <span class="mnb-ico">🏆</span><span class="mnb-lbl">Concours</span>
+        </button>
+        <button class="mob-nav-btn" data-tab="labo" style="--nt-c:#e11d48" type="button">
+          <span class="mnb-ico">🎮</span><span class="mnb-lbl">Labo</span>
+        </button>
+        <button class="mob-nav-btn" data-tab="sandbox" style="--nt-c:#0284c7" type="button">
+          <span class="mnb-ico">⚡</span><span class="mnb-lbl">Console</span>
+        </button>
+      </nav>
     `;
 
-    document.querySelectorAll('.nav-tab').forEach(btn => {
+    document.querySelectorAll('.nav-tab, .mob-nav-btn').forEach(btn => {
       btn.onclick = () => switchTab(btn.dataset.tab);
     });
     document.getElementById('brand-home').onclick = () => switchTab('cours');

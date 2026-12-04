@@ -33,9 +33,9 @@ const html = `<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PyPrépa Major — Cours Complet Python CPGE, 205 Exercices Concours &amp; Mini-Jeux</title>
-  <meta name="description" content="Plateforme complète pour majorer en Python en prépa (MPSI/MP, PCSI/PC, PSI, PT, MP2I, BCPST, ECG) : 12 chapitres du niveau zéro à expert, 205 exercices de concours, 12 mini-jeux jouables, 30 défis de débogage et 24 quiz flash." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PyPrépa Major — Cours Complet Python CPGE, 206 Exercices Concours &amp; Mini-Jeux</title>
+  <meta name="description" content="Plateforme complète pour majorer en Python en prépa (MPSI/MP, PCSI/PC, PSI, PT, MP2I, BCPST, ECG) : 12 chapitres du niveau zéro à expert, 206 exercices de concours, 12 mini-jeux jouables, 30 défis de débogage et 24 quiz flash." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
 ${css}
