@@ -1,5 +1,7 @@
 # 🐍 PyPrépa Major — Plateforme Python CPGE (Niveau 0 → X-ENS)
 
+🌐 **Site en ligne (GitHub Pages)** : **https://prudhonnathan-dev.github.io/pyprepa-major/**
+
 Plateforme web interactive, colorée et **100 % autonome** conçue pour majorer en informatique / Python en classe préparatoire (**MPSI/MP, PCSI/PC, PSI, PT, MP2I, BCPST, ECG**).
 
 Aucun serveur backend n'est requis : l'interpréteur **Python 3** et le **correcteur pédagogique en français** tournent directement dans le navigateur.
