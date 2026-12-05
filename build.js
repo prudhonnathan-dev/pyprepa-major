@@ -14,6 +14,9 @@ const jsFiles = [
   'src/data/major_fiches.js',
   'src/data/parcours_part1.js',
   'src/data/parcours_part2.js',
+  'src/data/parcours_part3.js',
+  'src/data/parcours_part4.js',
+  'src/data/parcours_workshops.js',
   'src/ui/games_ui.js',
   'src/ui/lesson_player.js',
   'src/ui/app.js'
@@ -21,7 +24,6 @@ const jsFiles = [
 
 const scripts = jsFiles.map(rel => {
   const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-  // Validate JS syntax before bundling
   try {
     new Function(src);
   } catch (e) {
@@ -37,8 +39,8 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>PyPrépa Major — Parcours Python CPGE Style Duolingo Bleu, Cours &amp; 206 Concours</title>
-  <meta name="description" content="Plateforme interactive style Duolingo Bleu pour majorer en Python en prépa : parcours 12 unités avec vies et flamme, fiches major, cours complet, 206 exercices de concours, 12 mini-jeux et 30 défis de débogage." />
+  <title>PyPrépa Major — Parcours Python CPGE 24 Unités Style Duolingo Bleu</title>
+  <meta name="description" content="Plateforme interactive style Duolingo Bleu pour majorer en Python en prépa : 24 unités, 132 leçons dont 29 ateliers 100% Programme Complet, vies et flamme, fiches major, cours complet et 206 concours." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
 ${css}

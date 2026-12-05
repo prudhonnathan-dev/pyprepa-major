@@ -11,10 +11,21 @@
     ...(window.CONCOURS_PART3 || [])
   ];
   const ACTIVITIES = window.ACTIVITIES_DATA || { games: [], debugs: [], quizzes: [] };
+  const WORKSHOPS = window.PARCOURS_WORKSHOPS || {};
   const PARCOURS = [
     ...(window.PARCOURS_PART1 || []),
-    ...(window.PARCOURS_PART2 || [])
-  ];
+    ...(window.PARCOURS_PART2 || []),
+    ...(window.PARCOURS_PART3 || []),
+    ...(window.PARCOURS_PART4 || [])
+  ].map(u => {
+    const ws = WORKSHOPS[u.id];
+    if (!ws) return u;
+    const nodes = u.nodes.slice();
+    const bossIdx = nodes.findIndex(n => n.kind === 'boss');
+    if (bossIdx >= 0) nodes.splice(bossIdx, 0, ws);
+    else nodes.push(ws);
+    return { ...u, nodes };
+  });
   const FICHES = window.MAJOR_FICHES || { complexities: [], proofs: [], sqlGuide: [], traps: [], leagues: [] };
   const LP = window.LessonPlayer;
 
@@ -1520,7 +1531,7 @@ print(P)
   }
 
   // ============================================================
-  // 9. ONGLET 1 : PARCOURS DUOLINGO BLEU (12 UNITÉS, COURBE EN S)
+  // 9. ONGLET 1 : PARCOURS DUOLINGO BLEU (24 UNITÉS, COURBE EN S)
   // ============================================================
 
   function nodeIconSvg(icon, status) {
@@ -1538,6 +1549,9 @@ print(P)
     if (icon === 'trophy') {
       return `<svg width="28" height="28" viewBox="0 0 24 24" fill="${fill}"><path d="M7 4h10v3a5 5 0 0 1-10 0V4zm-3 1h2v3a3 3 0 0 1-2-2.8V5zm16 0h-2v3a3 3 0 0 0 2-2.8V5zM11 13h2v4h3v2H8v-2h3v-4z"/></svg>`;
     }
+    if (icon === 'terminal') {
+      return `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="${fill}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
+    }
     if (icon === 'code') {
       return `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="${fill}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 6 2 12 8 18"/><polyline points="16 6 22 12 16 18"/></svg>`;
     }
@@ -1547,144 +1561,194 @@ print(P)
     if (icon === 'puzzle') {
       return `<svg width="26" height="26" viewBox="0 0 24 24" fill="${fill}"><path d="M11 3a2 2 0 0 1 2 2v1h4a2 2 0 0 1 2 2v4h-1a2 2 0 1 0 0 4h1v3a2 2 0 0 1-2 2h-4v-1a2 2 0 1 0-4 0v1H6a2 2 0 0 1-2-2v-3h1a2 2 0 1 0 0-4H4V8a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2z"/></svg>`;
     }
-    // Star (default)
     return `<svg width="28" height="28" viewBox="0 0 24 24" fill="${fill}"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>`;
   }
 
   function renderParcoursTab(main) {
     window.GamesUI && window.GamesUI.stopActiveTimer();
-    const units = state.parcoursSection === 0
+    const isPureCodeMode = state.parcoursSection === 'pureCode';
+    const units = (state.parcoursSection === 0 || isPureCodeMode)
       ? PARCOURS
       : PARCOURS.filter(u => u.section === state.parcoursSection);
 
     const totalLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest').length, 0);
     const doneLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest' && progress.pathDone[n.id]).length, 0);
+    const totalPureCode = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.pureCode).length, 0);
     const pathPct = totalLessons ? Math.round((doneLessons / totalLessons) * 100) : 0;
 
-    // Offsets en S pour chaque étape d'une unité (6 étapes)
-    const curveOffsets = [0, -52, -74, -46, 8, 52];
+    // Offsets en S pour 7 étapes fluides par unité
+    const curveOffsets = [0, -52, -74, -44, 14, 62, 18];
     let lastSection = null;
     let firstCurrentFound = false;
 
-    const unitsHtml = units.map((unit, uIdx) => {
-      const unlocked = isUnitUnlocked(unit);
-      const secHeader = unit.section !== lastSection
-        ? `<div class="duo-section-divider"><span>${escapeHtml(unit.sectionTitle)}</span></div>`
-        : '';
-      lastSection = unit.section;
+    let bodyHtml = '';
 
-      const unitLessons = unit.nodes.filter(n => n.type !== 'chest');
-      const unitDone = unitLessons.filter(n => progress.pathDone[n.id]).length;
-      const flipSide = uIdx % 2 === 1 ? -1 : 1;
-
-      const nodesHtml = unit.nodes.map((node, nIdx) => {
-        const status = getNodeStatus(unit, nIdx);
-        const offset = curveOffsets[nIdx % curveOffsets.length] * flipSide;
-        const isCurrent = status === 'current' && !firstCurrentFound;
-        if (isCurrent) firstCurrentFound = true;
-        const isGold = status === 'done' && (node.kind === 'boss' || (progress.pathDone[node.id] && progress.pathDone[node.id].perfect));
-        const isPopOpen = state.activePopoverNodeId === node.id;
-
-        const btnStyle = status === 'locked'
-          ? ''
-          : isGold
-            ? `--nc:#FFC800;--ncd:#E5A400;`
-            : `--nc:${unit.color};--ncd:${unit.colorDark};`;
-
-        const mascotAside = nIdx === 2
-          ? `<div class="path-mascot-side ${flipSide > 0 ? 'side-right' : 'side-left'}">
-              ${LP.mascotSvg(unlocked ? (unitDone === unitLessons.length ? 'celebrate' : 'happy') : 'sad', 74)}
-              <span class="pm-unit-tag">${unitDone}/${unitLessons.length} ★</span>
-            </div>`
-          : '';
-
-        let popHtml = '';
-        if (isPopOpen) {
-          if (!unlocked) {
-            popHtml = `
-              <div class="node-popover pop-locked">
-                <div class="np-arrow"></div>
-                <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
-                <div class="np-sub">Termine l'unité précédente ou prouve ton niveau pour sauter directement ici !</div>
-                <button class="duo-btn duo-btn-blue btn-full-duo" data-skip-unit="${unit.id}" type="button">PASSER LE TEST DE L'UNITÉ ${unit.num}</button>
+    if (isPureCodeMode) {
+      // Vue dédiée : tous les ateliers "100% Programme Complet" accessibles immédiatement
+      const cards = [];
+      for (const unit of PARCOURS) {
+        for (const node of unit.nodes) {
+          if (!node.pureCode) continue;
+          const done = !!progress.pathDone[node.id];
+          const pCnt = node.questions ? node.questions.length : 0;
+          cards.push(`
+            <article class="pure-code-card ${done ? 'is-done' : ''}" style="--uc:${unit.color};--ucd:${unit.colorDark}">
+              <div class="pcc-top">
+                <span class="tag-pill" style="--tag-c:${unit.color}">Unité ${unit.num} · ${escapeHtml(unit.title.split(':')[0])}</span>
+                <span class="pcc-badge">${done ? '✓ VALIDÉ' : `+${node.xp} XP`}</span>
               </div>
-            `;
-          } else if (status === 'locked') {
-            popHtml = `
-              <div class="node-popover pop-locked">
-                <div class="np-arrow"></div>
-                <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
-                <div class="np-sub">Valide les étapes précédentes de l'Unité ${unit.num} pour débloquer cette leçon !</div>
-              </div>
-            `;
-          } else if (node.type === 'chest') {
-            popHtml = `
-              <div class="node-popover" style="--nc:${unit.color};--ncd:${unit.colorDark}">
-                <div class="np-arrow"></div>
-                <div class="np-title">🎁 ${escapeHtml(node.title)}</div>
-                <div class="np-sub">${status === 'done' ? 'Coffre déjà ouvert !' : `Ouvre ce coffre pour gagner +${node.xp} XP et +${node.gems} 💎 !`}</div>
-                ${status === 'done' ? '' : `<button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">OUVRIR LE COFFRE</button>`}
-              </div>
-            `;
-          } else {
-            const qCnt = node.questions ? node.questions.length : 0;
-            popHtml = `
-              <div class="node-popover" style="--nc:${isGold ? '#E5A400' : unit.color};--ncd:${isGold ? '#B45309' : unit.colorDark}">
-                <div class="np-arrow"></div>
-                <div class="np-title">${escapeHtml(node.title)}</div>
-                <div class="np-sub">${qCnt} questions variées · ${status === 'done' ? 'Leçon maîtrisée ✓' : 'Étape active'}</div>
-                <button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">
-                  ${status === 'done' ? 'S\'ENTRAÎNER +10 XP' : `COMMENCER +${node.xp} XP`}
-                </button>
-              </div>
-            `;
-          }
+              <h3 class="pcc-title">${escapeHtml(node.title)}</h3>
+              <p class="pcc-sub">${pCnt} programme${pCnt > 1 ? 's' : ''} Python complet${pCnt > 1 ? 's' : ''} à écrire et faire valider par l'interpréteur.</p>
+              <button class="duo-btn duo-btn-blue btn-sm-duo btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">
+                ${done ? '💻 REFAIRE CET ATELIER' : '💻 CODER CE NIVEAU'}
+              </button>
+            </article>
+          `);
         }
+      }
+      bodyHtml = `
+        <div class="pure-code-banner">
+          <h2>💻 Ateliers 100 % Programme Complet (${totalPureCode} niveaux)</h2>
+          <p class="page-sub">Uniquement des défis où tu écris un programme Python complet de A à Z — accès libre du Niveau 0 au Marathon X-ENS !</p>
+        </div>
+        <div class="pure-code-grid">${cards.join('')}</div>
+      `;
+    } else {
+      bodyHtml = units.map((unit, uIdx) => {
+        const unlocked = isUnitUnlocked(unit);
+        const secHeader = unit.section !== lastSection
+          ? `<div class="duo-section-divider"><span>${escapeHtml(unit.sectionTitle)}</span></div>`
+          : '';
+        lastSection = unit.section;
+
+        const unitLessons = unit.nodes.filter(n => n.type !== 'chest');
+        const unitDone = unitLessons.filter(n => progress.pathDone[n.id]).length;
+        const flipSide = uIdx % 2 === 1 ? -1 : 1;
+
+        const nodesHtml = unit.nodes.map((node, nIdx) => {
+          const status = getNodeStatus(unit, nIdx);
+          const offset = curveOffsets[nIdx % curveOffsets.length] * flipSide;
+          const isCurrent = status === 'current' && !firstCurrentFound;
+          if (isCurrent) firstCurrentFound = true;
+          const isGold = status === 'done' && (node.kind === 'boss' || (progress.pathDone[node.id] && progress.pathDone[node.id].perfect));
+          const isPopOpen = state.activePopoverNodeId === node.id;
+
+          const btnStyle = status === 'locked'
+            ? ''
+            : isGold
+              ? `--nc:#FFC800;--ncd:#E5A400;`
+              : `--nc:${unit.color};--ncd:${unit.colorDark};`;
+
+          const mascotAside = nIdx === 2
+            ? `<div class="path-mascot-side ${flipSide > 0 ? 'side-right' : 'side-left'}">
+                ${LP.mascotSvg(unlocked ? (unitDone === unitLessons.length ? 'celebrate' : 'happy') : 'sad', 74)}
+                <span class="pm-unit-tag">${unitDone}/${unitLessons.length} ★</span>
+              </div>`
+            : '';
+
+          let popHtml = '';
+          if (isPopOpen) {
+            if (!unlocked) {
+              popHtml = `
+                <div class="node-popover pop-locked">
+                  <div class="np-arrow"></div>
+                  ${node.pureCode ? '<div class="np-pure-tag">💻 100 % PROGRAMME COMPLET</div>' : ''}
+                  <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
+                  <div class="np-sub">Termine l'unité précédente ou prouve ton niveau pour sauter directement ici !</div>
+                  <button class="duo-btn duo-btn-blue btn-full-duo" data-skip-unit="${unit.id}" type="button">PASSER LE TEST DE L'UNITÉ ${unit.num}</button>
+                </div>
+              `;
+            } else if (status === 'locked') {
+              popHtml = `
+                <div class="node-popover pop-locked">
+                  <div class="np-arrow"></div>
+                  ${node.pureCode ? '<div class="np-pure-tag">💻 100 % PROGRAMME COMPLET</div>' : ''}
+                  <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
+                  <div class="np-sub">Valide les étapes précédentes de l'Unité ${unit.num} pour débloquer cette leçon !</div>
+                </div>
+              `;
+            } else if (node.type === 'chest') {
+              popHtml = `
+                <div class="node-popover" style="--nc:${unit.color};--ncd:${unit.colorDark}">
+                  <div class="np-arrow"></div>
+                  <div class="np-title">🎁 ${escapeHtml(node.title)}</div>
+                  <div class="np-sub">${status === 'done' ? 'Coffre déjà ouvert !' : `Ouvre ce coffre pour gagner +${node.xp} XP et +${node.gems} 💎 !`}</div>
+                  ${status === 'done' ? '' : `<button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">OUVRIR LE COFFRE</button>`}
+                </div>
+              `;
+            } else {
+              const qCnt = node.questions ? node.questions.length : 0;
+              popHtml = `
+                <div class="node-popover" style="--nc:${isGold ? '#E5A400' : unit.color};--ncd:${isGold ? '#B45309' : unit.colorDark}">
+                  <div class="np-arrow"></div>
+                  ${node.pureCode ? '<div class="np-pure-tag on-color">💻 100 % PROGRAMME COMPLET</div>' : ''}
+                  <div class="np-title">${escapeHtml(node.title)}</div>
+                  <div class="np-sub">${node.pureCode ? `${qCnt} programme${qCnt > 1 ? 's' : ''} complet${qCnt > 1 ? 's' : ''} à coder` : `${qCnt} questions variées`} · ${status === 'done' ? 'Maîtrisée ✓' : 'Étape active'}</div>
+                  <button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">
+                    ${status === 'done' ? 'S\'ENTRAÎNER +10 XP' : `COMMENCER +${node.xp} XP`}
+                  </button>
+                </div>
+              `;
+            }
+          }
+
+          return `
+            <div class="path-row">
+              ${mascotAside}
+              <div class="path-node-anchor" style="--ox:${offset}px">
+                ${isCurrent ? `<div class="start-float-bubble" style="color:${unit.color}">COMMENCER</div>` : ''}
+                <div class="path-node-ring-wrap ${isCurrent ? 'has-ring' : ''}">
+                  <button class="path-node st-${status} ${isGold ? 'st-gold' : ''} ${node.type === 'chest' ? 'st-chest' : ''} ${node.pureCode ? 'st-purecode' : ''}"
+                          data-node-pop="${node.id}"
+                          data-unit="${unit.id}"
+                          style="${btnStyle}"
+                          type="button"
+                          aria-label="${escapeHtml(node.title)}">
+                    ${nodeIconSvg(node.icon, status)}
+                  </button>
+                </div>
+                ${node.pureCode ? '<span class="pure-code-pill">100% CODE</span>' : ''}
+                <div class="path-node-lbl">${escapeHtml(node.title)}</div>
+                ${popHtml}
+              </div>
+            </div>
+          `;
+        }).join('');
 
         return `
-          <div class="path-row">
-            ${mascotAside}
-            <div class="path-node-anchor" style="--ox:${offset}px">
-              ${isCurrent ? `<div class="start-float-bubble" style="color:${unit.color}">COMMENCER</div>` : ''}
-              <div class="path-node-ring-wrap ${isCurrent ? 'has-ring' : ''}">
-                <button class="path-node st-${status} ${isGold ? 'st-gold' : ''} ${node.type === 'chest' ? 'st-chest' : ''}"
-                        data-node-pop="${node.id}"
-                        data-unit="${unit.id}"
-                        style="${btnStyle}"
-                        type="button"
-                        aria-label="${escapeHtml(node.title)}">
-                  ${nodeIconSvg(node.icon, status)}
-                </button>
+          ${secHeader}
+          <section class="duo-unit-block ${unlocked ? '' : 'unit-locked'}" id="unit-${unit.id}">
+            <header class="duo-unit-banner" style="--uc:${unit.color};--ucd:${unit.colorDark}">
+              <div class="dub-text">
+                <div class="dub-kicker">UNITÉ ${unit.num} · ${unitDone}/${unitLessons.length} LEÇONS ${unlocked ? '' : '🔒'}</div>
+                <h2 class="dub-title">${escapeHtml(unit.title)}</h2>
+                <p class="dub-sub">${escapeHtml(unit.subtitle)}</p>
               </div>
-              <div class="path-node-lbl">${escapeHtml(node.title)}</div>
-              ${popHtml}
+              <div class="dub-actions">
+                <button class="dub-guide-btn" data-open-guide="${unit.chapterId}" type="button" title="Ouvrir le cours complet de cette unité">
+                  📖 GUIDE
+                </button>
+                ${!unlocked ? `<button class="dub-skip-btn" data-skip-unit="${unit.id}" type="button">🔓 SAUTER ICI</button>` : ''}
+              </div>
+            </header>
+            <div class="duo-path-track">
+              ${nodesHtml}
             </div>
-          </div>
+          </section>
         `;
       }).join('');
+    }
 
-      return `
-        ${secHeader}
-        <section class="duo-unit-block ${unlocked ? '' : 'unit-locked'}" id="unit-${unit.id}">
-          <header class="duo-unit-banner" style="--uc:${unit.color};--ucd:${unit.colorDark}">
-            <div class="dub-text">
-              <div class="dub-kicker">UNITÉ ${unit.num} · ${unitDone}/${unitLessons.length} LEÇONS ${unlocked ? '' : '🔒'}</div>
-              <h2 class="dub-title">${escapeHtml(unit.title)}</h2>
-              <p class="dub-sub">${escapeHtml(unit.subtitle)}</p>
-            </div>
-            <div class="dub-actions">
-              <button class="dub-guide-btn" data-open-guide="${unit.chapterId}" type="button" title="Ouvrir le cours complet de cette unité">
-                📖 GUIDE
-              </button>
-              ${!unlocked ? `<button class="dub-skip-btn" data-skip-unit="${unit.id}" type="button">🔓 SAUTER ICI</button>` : ''}
-            </div>
-          </header>
-          <div class="duo-path-track">
-            ${nodesHtml}
-          </div>
-        </section>
-      `;
-    }).join('');
+    const filterChips = [
+      { id: 0, lbl: `Tout (${PARCOURS.length})`, col: '#1CB0F6' },
+      { id: 'pureCode', lbl: `💻 100% Code (${totalPureCode})`, col: '#2563EB' },
+      { id: 1, lbl: 'S1 · Niv. 0', col: '#1CB0F6' },
+      { id: 2, lbl: 'S2 · Structures', col: '#0D9488' },
+      { id: 3, lbl: 'S3 · Algo Spé', col: '#EA580C' },
+      { id: 4, lbl: 'S4 · Concours', col: '#0891B2' },
+      { id: 5, lbl: 'S5 · Maths & Pro', col: '#0EA5E9' },
+      { id: 6, lbl: 'S6 · Major X-ENS', col: '#FF4B4B' }
+    ];
 
     main.innerHTML = `
       <div class="parcours-page">
@@ -1697,14 +1761,8 @@ print(P)
             </div>
           </div>
           <div class="pt-section-chips">
-            ${[
-              { id: 0, lbl: 'Tout (12)' },
-              { id: 1, lbl: 'S1 · Niv. 0' },
-              { id: 2, lbl: 'S2 · Structures' },
-              { id: 3, lbl: 'S3 · Algo Spé' },
-              { id: 4, lbl: 'S4 · Concours' }
-            ].map(s => `
-              <button class="c-chip ${state.parcoursSection === s.id ? 'active' : ''}" data-psec="${s.id}" style="--cc:#1CB0F6" type="button">${s.lbl}</button>
+            ${filterChips.map(s => `
+              <button class="c-chip ${String(state.parcoursSection) === String(s.id) ? 'active' : ''}" data-psec="${s.id}" style="--cc:${s.col}" type="button">${s.lbl}</button>
             `).join('')}
           </div>
         </div>
@@ -1715,14 +1773,15 @@ print(P)
           <button class="mq-pill" id="mob-leagues-btn" type="button">🛡️ Ligues & Quêtes</button>
         </div>
 
-        <div class="duo-units-stack">${unitsHtml}</div>
+        <div class="duo-units-stack">${bodyHtml}</div>
       </div>
     `;
 
     // Bind section filter chips
     main.querySelectorAll('[data-psec]').forEach(btn => {
       btn.onclick = () => {
-        state.parcoursSection = Number(btn.dataset.psec);
+        const raw = btn.dataset.psec;
+        state.parcoursSection = raw === 'pureCode' ? 'pureCode' : Number(raw);
         state.activePopoverNodeId = null;
         renderParcoursTab(main);
       };
@@ -1746,7 +1805,7 @@ print(P)
       };
     });
 
-    // Bind Node clicks -> toggle popover (or open chest immediately if current)
+    // Bind Node clicks -> toggle popover
     main.querySelectorAll('[data-node-pop]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -1756,7 +1815,7 @@ print(P)
       };
     });
 
-    // Bind Launch lesson inside popover
+    // Bind Launch lesson inside popover & pureCode grid
     main.querySelectorAll('[data-launch-node]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();

@@ -1,5 +1,5 @@
 // Suite de vérification automatique PyPrépa Major
-// Teste TOUTES les solutions, TOUS les starters bogués, TOUS les exemples du cours et TOUT le Parcours Duolingo !
+// Teste TOUTES les solutions, TOUS les starters bogués, TOUS les exemples du cours et TOUTES les 24 Unités du Parcours Duolingo !
 
 const Py = require('../src/engine/python_engine.js');
 const COURSE = require('../src/data/course.js');
@@ -9,10 +9,21 @@ const P3 = require('../src/data/concours_part3.js');
 const ACT = require('../src/data/activities.js');
 const PARC1 = require('../src/data/parcours_part1.js');
 const PARC2 = require('../src/data/parcours_part2.js');
+const PARC3 = require('../src/data/parcours_part3.js');
+const PARC4 = require('../src/data/parcours_part4.js');
+const WORKSHOPS = require('../src/data/parcours_workshops.js');
 const FICHES = require('../src/data/major_fiches.js');
 
 const ALL_CONCOURS = [...P1, ...P2, ...P3];
-const ALL_PARCOURS = [...PARC1, ...PARC2];
+const ALL_PARCOURS = [...PARC1, ...PARC2, ...PARC3, ...PARC4].map(u => {
+  const ws = WORKSHOPS[u.id];
+  if (!ws) return u;
+  const nodes = u.nodes.slice();
+  const bIdx = nodes.findIndex(n => n.kind === 'boss');
+  if (bIdx >= 0) nodes.splice(bIdx, 0, ws);
+  else nodes.push(ws);
+  return { ...u, nodes };
+});
 
 let totalExercises = 0;
 let passedSolutions = 0;
@@ -85,16 +96,20 @@ for (const d of ACT.debugs) {
 console.log('=== 5. Vérification des 24 Défis Flash ===');
 console.log(`Défis Flash count : ${ACT.quizzes.length}`);
 
-console.log('=== 6. Vérification du Parcours Duolingo (12 Unités · 60 Leçons) ===');
+console.log('=== 6. Vérification du Parcours Duolingo (24 Unités · 132 Leçons) ===');
 let parcoursLessons = 0;
+let parcoursChests = 0;
+let parcoursPureCode = 0;
 let parcoursQuestions = 0;
+let parcoursCodeCount = 0;
 const nodeIds = new Set();
 for (const u of ALL_PARCOURS) {
   for (const n of u.nodes) {
     if (nodeIds.has(n.id)) failures.push({ id: n.id, label: n.title, reason: 'DUPLICATE NODE ID' });
     nodeIds.add(n.id);
-    if (n.type === 'chest') continue;
+    if (n.type === 'chest') { parcoursChests++; continue; }
     parcoursLessons++;
+    if (n.pureCode) parcoursPureCode++;
     if (!Array.isArray(n.questions) || n.questions.length === 0) {
       failures.push({ id: n.id, label: n.title, reason: 'EMPTY LESSON QUESTIONS' });
       continue;
@@ -123,6 +138,7 @@ for (const u of ALL_PARCOURS) {
           failures.push({ id: n.id, label: `Q${qi + 1} bug_spot`, reason: 'INVALID BUG LINE' });
         }
       } else if (q.type === 'code_mini') {
+        parcoursCodeCount++;
         checkExercise({ ...q, id: `${n.id}_q${qi}` }, `Parcours ${n.id} - ${q.fn}`);
       } else {
         failures.push({ id: n.id, label: `Q${qi + 1}`, reason: `UNKNOWN QUESTION TYPE ${q.type}` });
@@ -130,13 +146,14 @@ for (const u of ALL_PARCOURS) {
     }
   }
 }
-console.log(`Unités : ${ALL_PARCOURS.length} · Leçons : ${parcoursLessons} · Questions Parcours : ${parcoursQuestions}`);
+console.log(`Unités : ${ALL_PARCOURS.length} · Leçons : ${parcoursLessons} (dont ${parcoursPureCode} ateliers 100% Code) · Coffres : ${parcoursChests} · Questions Parcours : ${parcoursQuestions} (${parcoursCodeCount} programmes Python)`);
 console.log(`Fiches Major : ${FICHES.complexities.length} tableaux complexités · ${FICHES.proofs.length} preuves · ${FICHES.sqlGuide.length} blocs SQL · ${FICHES.traps.length} pièges`);
 
+const baseCoding = totalExercises - parcoursCodeCount;
 console.log('\n========================================');
 console.log(`TOTAL EXERCICES CODING TESTÉS : ${totalExercises}`);
 console.log(`SOLUTIONS VALIDÉES 100%       : ${passedSolutions}/${totalExercises}`);
-console.log(`TOTAL ACTIVITÉS GLOBALES      : ${totalExercises + ACT.quizzes.length + parcoursLessons - 30}`);
+console.log(`TOTAL ACTIVITÉS GLOBALES      : ${baseCoding + ACT.quizzes.length + parcoursLessons}`);
 console.log(`ÉCHECS                        : ${failures.length}`);
 console.log('========================================\n');
 

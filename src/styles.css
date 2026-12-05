@@ -996,6 +996,92 @@ button:focus-visible { outline: 3px solid #1CB0F6; outline-offset: 2px; }
 .dl-test-chip.ko { background: color-mix(in srgb, #FF4B4B 12%, var(--card, #ffffff)); color: #dc2626; }
 .dl-tc-exp { font-weight: 600; color: var(--foreground, #3c3c3c); }
 .dl-mini-diag { margin: 10px; }
+.dl-code-mini-card.is-full-prog { border-color: color-mix(in srgb, #2563EB 45%, var(--border, #e5e5e5)); }
+.dl-kicker-prog { color: #2563EB; }
+.dl-kicker-prog .dl-q-dot { background: #2563EB; }
+.dl-cm-bar { flex-wrap: wrap; gap: 6px; }
+.dl-cm-btns { flex-wrap: wrap; }
+.dl-cm-hint, .dl-cm-sol { margin: 10px 12px; }
+.dl-preview-tests {
+  padding: 9px 12px;
+  border-top: 1px solid var(--border, #e5e5e5);
+  background: color-mix(in srgb, #1CB0F6 5%, var(--card, #f8fafc));
+  font-size: 12.5px;
+  color: var(--muted-foreground, #475569);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dl-preview-tests span { font-weight: 800; color: #1899D6; }
+.dl-preview-tests code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--foreground, #0f172a) 6%, var(--card, #ffffff));
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+/* Badges & grille dédiée "100% Programme Complet" */
+.pure-code-pill {
+  margin-top: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #2563EB 14%, var(--card, #ffffff));
+  border: 1.5px solid color-mix(in srgb, #2563EB 40%, transparent);
+  color: #2563EB;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+.np-pure-tag {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  background: color-mix(in srgb, #2563EB 14%, var(--card, #ffffff));
+  color: #2563EB;
+}
+.np-pure-tag.on-color {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.pure-code-banner {
+  background: color-mix(in srgb, #2563EB 9%, var(--card, #ffffff));
+  border: 2px solid color-mix(in srgb, #2563EB 32%, var(--border, #e5e5e5));
+  border-left: 6px solid #2563EB;
+  border-radius: 18px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.pure-code-banner h2 { margin: 0 0 4px; font-size: 19px; font-weight: 900; }
+.pure-code-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.pure-code-card {
+  background: var(--card, #ffffff);
+  border: 2px solid var(--border, #e5e5e5);
+  border-top: 5px solid var(--uc, #2563EB);
+  border-radius: 18px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pure-code-card.is-done {
+  border-color: color-mix(in srgb, #58CC02 55%, var(--border, #e5e5e5));
+}
+.pcc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.pcc-badge { font-size: 12px; font-weight: 900; color: #FF9600; }
+.pure-code-card.is-done .pcc-badge { color: #3d8b02; }
+.pcc-title { margin: 0; font-size: 15.5px; font-weight: 900; line-height: 1.3; }
+.pcc-sub { margin: 0 0 auto; font-size: 13px; color: var(--muted-foreground, #64748b); line-height: 1.4; }
 
 /* Footer de Leçon Duolingo (Vert Succès / Corail Erreur) */
 .dl-footer {

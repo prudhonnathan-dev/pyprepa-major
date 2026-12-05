@@ -165,9 +165,9 @@
         fill: 'COMPLÈTE LE CODE',
         pairs: 'ASSOCIE LES PAIRES',
         bug_spot: 'TROUVE LA LIGNE BOGUÉE',
-        code_mini: 'CODE PYTHON EN DIRECT'
+        code_mini: q.fullProgram ? '💻 PROGRAMME COMPLET PYTHON' : 'CODE PYTHON EN DIRECT'
       };
-      const badge = `<div class="dl-q-kicker"><span class="dl-q-dot"></span>${typeLabels[q.type] || 'EXERCICE'}</div>`;
+      const badge = `<div class="dl-q-kicker ${q.fullProgram ? 'dl-kicker-prog' : ''}"><span class="dl-q-dot"></span>${typeLabels[q.type] || 'EXERCICE'}</div>`;
       const promptHtml = `
         <div class="dl-prompt-row">
           <div class="dl-prompt-mascot">${mascotSvg(phase === 'checked_ok' ? 'celebrate' : phase === 'checked_ko' ? 'sad' : 'happy', 54)}</div>
@@ -329,19 +329,29 @@
             `).join('');
             reportHtml = `<div class="dl-mini-tests">${chips}</div>`;
           }
+        } else if (q.tests && q.tests.length) {
+          const preview = q.tests.slice(0, 2).map(t => `<code>${H.escapeHtml(t.code)}</code>`).join(' · ');
+          reportHtml = `<div class="dl-preview-tests"><span>Tests prévus (${q.tests.length}) :</span> ${preview}${q.tests.length > 2 ? ' …' : ''}</div>`;
         }
         return `
           ${promptHtml}
-          <div class="dl-code-mini-card">
+          <div class="dl-code-mini-card ${q.fullProgram ? 'is-full-prog' : ''}">
             <div class="dl-cm-bar">
               <span class="file-tab"><span class="dot-py"></span>${H.escapeHtml(q.fn || 'solution')}.py</span>
               <div class="dl-cm-btns">
+                ${q.hint ? '<button class="btn-ghost btn-xs" id="dl-cm-hint" type="button">💡 Indice</button>' : ''}
+                <button class="btn-ghost btn-xs" id="dl-cm-try" type="button" title="Exécuter les tests avant de valider">▶ Tester</button>
                 <button class="btn-ghost btn-xs" id="dl-cm-reset" type="button">↺ Reset</button>
                 <button class="btn-ghost btn-xs" id="dl-cm-sol" type="button">👁 Solution</button>
               </div>
             </div>
             <div id="dl-cm-editor"></div>
-            <div id="dl-cm-sol-box" class="sol-drawer hidden">
+            ${q.hint ? `<div id="dl-cm-hint-box" class="hint-drawer dl-cm-hint hidden"><strong>💡 Piste :</strong> ${H.formatProse(q.hint)}</div>` : ''}
+            <div id="dl-cm-sol-box" class="sol-drawer dl-cm-sol hidden">
+              <div class="sol-head">
+                <strong>Solution de référence</strong>
+                <button class="btn-mini" id="dl-cm-copy" type="button">Copier</button>
+              </div>
               <pre class="code-static">${H.highlightPython(q.solution)}</pre>
             </div>
             ${reportHtml}
@@ -726,20 +736,36 @@
         const mount = overlay.querySelector('#dl-cm-editor');
         if (mount) {
           activeEditor = H.createCodeEditor(mount, currentState.code, {
-            height: '185px',
+            height: q.fullProgram ? '250px' : '185px',
             onChange: (val) => { currentState.code = val; },
             onRun: () => { if (phase === 'answering') handleCheck(); }
           });
         }
+        const hintBtn = overlay.querySelector('#dl-cm-hint');
+        const hintBox = overlay.querySelector('#dl-cm-hint-box');
+        if (hintBtn && hintBox) hintBtn.onclick = () => hintBox.classList.toggle('hidden');
+        const tryBtn = overlay.querySelector('#dl-cm-try');
+        if (tryBtn) tryBtn.onclick = () => {
+          const code = activeEditor ? activeEditor.getValue() : currentState.code;
+          currentState.code = code;
+          currentState.lastReport = Py.gradeExercise(code, q);
+          render();
+        };
         const resetBtn = overlay.querySelector('#dl-cm-reset');
         if (resetBtn) resetBtn.onclick = () => {
           currentState.code = q.starter;
           currentState.lastReport = null;
           if (activeEditor) activeEditor.setValue(q.starter);
+          render();
         };
         const solBtn = overlay.querySelector('#dl-cm-sol');
         const solBox = overlay.querySelector('#dl-cm-sol-box');
         if (solBtn && solBox) solBtn.onclick = () => solBox.classList.toggle('hidden');
+        const copyBtn = overlay.querySelector('#dl-cm-copy');
+        if (copyBtn) copyBtn.onclick = () => {
+          currentState.code = q.solution;
+          if (activeEditor) activeEditor.setValue(q.solution);
+        };
       }
 
       const checkBtn = overlay.querySelector('#dl-check-btn');
