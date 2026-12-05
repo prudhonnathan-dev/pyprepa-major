@@ -11,7 +11,11 @@ const jsFiles = [
   'src/data/concours_part2.js',
   'src/data/concours_part3.js',
   'src/data/activities.js',
+  'src/data/major_fiches.js',
+  'src/data/parcours_part1.js',
+  'src/data/parcours_part2.js',
   'src/ui/games_ui.js',
+  'src/ui/lesson_player.js',
   'src/ui/app.js'
 ];
 
@@ -24,7 +28,6 @@ const scripts = jsFiles.map(rel => {
     console.error(`Syntax error in ${rel}:`, e);
     process.exit(1);
   }
-  // Safely escape any literal </script> inside JS strings
   const safe = src.replace(/<\/script>/gi, '<\\/script>');
   return `<!-- === ${rel} === -->\n<script>\n${safe}\n</script>`;
 }).join('\n\n');
@@ -34,8 +37,8 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>PyPrépa Major — Cours Complet Python CPGE, 206 Exercices Concours &amp; Mini-Jeux</title>
-  <meta name="description" content="Plateforme complète pour majorer en Python en prépa (MPSI/MP, PCSI/PC, PSI, PT, MP2I, BCPST, ECG) : 12 chapitres du niveau zéro à expert, 206 exercices de concours, 12 mini-jeux jouables, 30 défis de débogage et 24 quiz flash." />
+  <title>PyPrépa Major — Parcours Python CPGE Style Duolingo Bleu, Cours &amp; 206 Concours</title>
+  <meta name="description" content="Plateforme interactive style Duolingo Bleu pour majorer en Python en prépa : parcours 12 unités avec vies et flamme, fiches major, cours complet, 206 exercices de concours, 12 mini-jeux et 30 défis de débogage." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
 ${css}

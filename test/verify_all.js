@@ -1,5 +1,5 @@
 // Suite de vérification automatique PyPrépa Major
-// Teste TOUTES les solutions, TOUS les starters bogués, et TOUS les exemples du cours !
+// Teste TOUTES les solutions, TOUS les starters bogués, TOUS les exemples du cours et TOUT le Parcours Duolingo !
 
 const Py = require('../src/engine/python_engine.js');
 const COURSE = require('../src/data/course.js');
@@ -7,8 +7,12 @@ const P1 = require('../src/data/concours_part1.js');
 const P2 = require('../src/data/concours_part2.js');
 const P3 = require('../src/data/concours_part3.js');
 const ACT = require('../src/data/activities.js');
+const PARC1 = require('../src/data/parcours_part1.js');
+const PARC2 = require('../src/data/parcours_part2.js');
+const FICHES = require('../src/data/major_fiches.js');
 
 const ALL_CONCOURS = [...P1, ...P2, ...P3];
+const ALL_PARCOURS = [...PARC1, ...PARC2];
 
 let totalExercises = 0;
 let passedSolutions = 0;
@@ -19,7 +23,7 @@ function checkExercise(ex, label, requireStarterFail = true) {
   const solRes = Py.gradeExercise(ex.solution, ex);
   if (!solRes.passed) {
     failures.push({
-      id: ex.id,
+      id: ex.id || ex.fn,
       label,
       reason: 'SOLUTION FAILED',
       compileError: solRes.compileError,
@@ -33,7 +37,7 @@ function checkExercise(ex, label, requireStarterFail = true) {
     const startRes = Py.gradeExercise(ex.starter, ex);
     if (startRes.passed) {
       failures.push({
-        id: ex.id,
+        id: ex.id || ex.fn,
         label,
         reason: 'STARTER UNEXPECTEDLY PASSED (not challenging or bug not caught!)'
       });
@@ -59,7 +63,7 @@ for (const ch of COURSE) {
 }
 console.log(`Exemples cours testés : ${courseSnippets}`);
 
-console.log('=== 2. Vérification de la Banque Concours (205 exercices) ===');
+console.log('=== 2. Vérification de la Banque Concours (206 exercices) ===');
 const ids = new Set();
 for (const ex of ALL_CONCOURS) {
   if (ids.has(ex.id)) failures.push({ id: ex.id, label: ex.title, reason: 'DUPLICATE ID' });
@@ -81,10 +85,58 @@ for (const d of ACT.debugs) {
 console.log('=== 5. Vérification des 24 Défis Flash ===');
 console.log(`Défis Flash count : ${ACT.quizzes.length}`);
 
+console.log('=== 6. Vérification du Parcours Duolingo (12 Unités · 60 Leçons) ===');
+let parcoursLessons = 0;
+let parcoursQuestions = 0;
+const nodeIds = new Set();
+for (const u of ALL_PARCOURS) {
+  for (const n of u.nodes) {
+    if (nodeIds.has(n.id)) failures.push({ id: n.id, label: n.title, reason: 'DUPLICATE NODE ID' });
+    nodeIds.add(n.id);
+    if (n.type === 'chest') continue;
+    parcoursLessons++;
+    if (!Array.isArray(n.questions) || n.questions.length === 0) {
+      failures.push({ id: n.id, label: n.title, reason: 'EMPTY LESSON QUESTIONS' });
+      continue;
+    }
+    for (let qi = 0; qi < n.questions.length; qi++) {
+      const q = n.questions[qi];
+      parcoursQuestions++;
+      if (q.type === 'mcq') {
+        if (!Array.isArray(q.options) || q.answer < 0 || q.answer >= q.options.length) {
+          failures.push({ id: n.id, label: `Q${qi + 1} mcq`, reason: 'INVALID MCQ OPTIONS/ANSWER' });
+        }
+      } else if (q.type === 'tokens') {
+        if (!Array.isArray(q.answer) || q.answer.length === 0) {
+          failures.push({ id: n.id, label: `Q${qi + 1} tokens`, reason: 'INVALID TOKENS ANSWER' });
+        }
+      } else if (q.type === 'fill') {
+        if (!Array.isArray(q.choices) || !q.choices.includes(q.answer)) {
+          failures.push({ id: n.id, label: `Q${qi + 1} fill`, reason: 'FILL ANSWER NOT IN CHOICES' });
+        }
+      } else if (q.type === 'pairs') {
+        if (!Array.isArray(q.pairs) || q.pairs.length < 2) {
+          failures.push({ id: n.id, label: `Q${qi + 1} pairs`, reason: 'INVALID PAIRS' });
+        }
+      } else if (q.type === 'bug_spot') {
+        if (!Array.isArray(q.lines) || q.bugLine < 0 || q.bugLine >= q.lines.length) {
+          failures.push({ id: n.id, label: `Q${qi + 1} bug_spot`, reason: 'INVALID BUG LINE' });
+        }
+      } else if (q.type === 'code_mini') {
+        checkExercise({ ...q, id: `${n.id}_q${qi}` }, `Parcours ${n.id} - ${q.fn}`);
+      } else {
+        failures.push({ id: n.id, label: `Q${qi + 1}`, reason: `UNKNOWN QUESTION TYPE ${q.type}` });
+      }
+    }
+  }
+}
+console.log(`Unités : ${ALL_PARCOURS.length} · Leçons : ${parcoursLessons} · Questions Parcours : ${parcoursQuestions}`);
+console.log(`Fiches Major : ${FICHES.complexities.length} tableaux complexités · ${FICHES.proofs.length} preuves · ${FICHES.sqlGuide.length} blocs SQL · ${FICHES.traps.length} pièges`);
+
 console.log('\n========================================');
 console.log(`TOTAL EXERCICES CODING TESTÉS : ${totalExercises}`);
 console.log(`SOLUTIONS VALIDÉES 100%       : ${passedSolutions}/${totalExercises}`);
-console.log(`TOTAL ACTIVITÉS (+ QUIZ)      : ${totalExercises + ACT.quizzes.length}`);
+console.log(`TOTAL ACTIVITÉS GLOBALES      : ${totalExercises + ACT.quizzes.length + parcoursLessons - 30}`);
 console.log(`ÉCHECS                        : ${failures.length}`);
 console.log('========================================\n');
 

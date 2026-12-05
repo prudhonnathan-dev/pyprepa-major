@@ -1,4 +1,4 @@
-// PyPrépa Major — Contrôleur UI Principal, Éditeur Python Coloré & Gestion de Progression
+// PyPrépa Major — Interface Style Duolingo Bleu (Parcours, Vies, Flamme, Cours, Fiches Major, 206 Concours, Labo & Console)
 
 (function () {
   'use strict';
@@ -11,11 +11,17 @@
     ...(window.CONCOURS_PART3 || [])
   ];
   const ACTIVITIES = window.ACTIVITIES_DATA || { games: [], debugs: [], quizzes: [] };
+  const PARCOURS = [
+    ...(window.PARCOURS_PART1 || []),
+    ...(window.PARCOURS_PART2 || [])
+  ];
+  const FICHES = window.MAJOR_FICHES || { complexities: [], proofs: [], sqlGuide: [], traps: [], leagues: [] };
+  const LP = window.LessonPlayer;
 
   const CONCOURS_COLORS = {
     'X-ENS': '#b45309',
     'Mines-Ponts': '#e11d48',
-    'Centrale-Supélec': '#2563eb',
+    'Centrale-Supélec': '#1CB0F6',
     'CCINP': '#059669',
     'e3a-Polytech': '#0284c7',
     'Banque PT': '#0d9488',
@@ -96,7 +102,7 @@ print("Distances depuis Paris :", dijkstra(graphe, "Paris"))
 `
     },
     {
-      name: 'Triangle de Sierpiński (Règle 30 / 90)',
+      name: 'Triangle de Sierpiński',
       code: `# Automate cellulaire 1D — Règle 90 (Fractale de Sierpiński)
 n = 33
 ligne = [0] * n
@@ -108,12 +114,12 @@ for etape in range(16):
     for i in range(n):
         g = ligne[i - 1] if i > 0 else 0
         d = ligne[i + 1] if i + 1 < n else 0
-        suiv[i] = g ^ d   # Règle 90 = XOR des 2 voisins !
+        suiv[i] = g ^ d
     ligne = suiv
 `
     },
     {
-      name: 'EDO : Euler vs RK4 sur y\' = y',
+      name: 'EDO : Euler vs RK4',
       code: `import math
 
 def euler(F, t0, y0, t1, n):
@@ -178,30 +184,266 @@ print(P)
   ];
 
   // ============================================================
-  // 1. PERSISTANCE LOCALSTORAGE (PROGRESSION, DRAFTS, STREAKS)
+  // 1. PERSISTANCE : PROGRESSION, VIES, FLAMME, GEMMES & QUÊTES
   // ============================================================
   const STORAGE_KEY = 'pyprepa_major_state_v1';
+  const HEART_REGEN_MS = 15 * 60 * 1000; // +1 vie toutes les 15 minutes
+  const MAX_HEARTS = 5;
+
+  function todayIso(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function diffDaysIso(a, b) {
+    if (!a || !b) return 999;
+    const da = new Date(a + 'T12:00:00');
+    const db = new Date(b + 'T12:00:00');
+    return Math.round((db - da) / 86400000);
+  }
 
   function loadProgress() {
+    const defaults = {
+      solved: {},
+      drafts: {},
+      quizDone: {},
+      xp: 0,
+      streak: 0,
+      // Duolingo Gamification
+      gems: 100,
+      hearts: MAX_HEARTS,
+      lastHeartTs: null,
+      infiniteHearts: false,
+      streakDays: 0,
+      bestStreak: 0,
+      lastActiveDate: null,
+      activeDates: [],
+      streakFreezes: 1,
+      xpBoostUntil: 0,
+      pathDone: {},       // { nodeId: { count, perfect, ts } }
+      unlockedUnits: { u1: true },
+      mistakes: [],       // [{ uid, q, source }]
+      daily: {}           // { 'YYYY-MM-DD': { xp, lessons, extras, claimed: {} } }
+    };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
+        const p = JSON.parse(raw);
         return {
-          solved: parsed.solved || {},
-          drafts: parsed.drafts || {},
-          quizDone: parsed.quizDone || {},
-          xp: parsed.xp || 0,
-          streak: parsed.streak || 0
+          ...defaults,
+          ...p,
+          solved: p.solved || {},
+          drafts: p.drafts || {},
+          quizDone: p.quizDone || {},
+          pathDone: p.pathDone || {},
+          unlockedUnits: { u1: true, ...(p.unlockedUnits || {}) },
+          activeDates: Array.isArray(p.activeDates) ? p.activeDates : [],
+          mistakes: Array.isArray(p.mistakes) ? p.mistakes : [],
+          daily: p.daily || {}
         };
       }
     } catch (_) {}
-    return { solved: {}, drafts: {}, quizDone: {}, xp: 0, streak: 0 };
+    return defaults;
   }
 
   const progress = loadProgress();
+
   function saveProgress() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
+  }
+
+  function getTodayDaily() {
+    const key = todayIso();
+    if (!progress.daily[key]) {
+      progress.daily[key] = { xp: 0, lessons: 0, extras: 0, claimed: {} };
+    }
+    return progress.daily[key];
+  }
+
+  // Vérifier la flamme au chargement (applique le Gel de Série si 1 jour manqué)
+  function checkStreakOnLoad() {
+    if (!progress.lastActiveDate || progress.streakDays <= 0) return;
+    const gap = diffDaysIso(progress.lastActiveDate, todayIso());
+    if (gap === 2 && progress.streakFreezes > 0) {
+      progress.streakFreezes -= 1;
+      progress.lastActiveDate = todayIso(-1);
+      saveProgress();
+    } else if (gap >= 2) {
+      progress.streakDays = 0;
+      saveProgress();
+    }
+  }
+
+  function isFlameLitToday() {
+    return progress.lastActiveDate === todayIso();
+  }
+
+  function touchDailyFlame() {
+    const today = todayIso();
+    if (progress.lastActiveDate === today) return false;
+    const gap = progress.lastActiveDate ? diffDaysIso(progress.lastActiveDate, today) : 999;
+    if (gap === 1) {
+      progress.streakDays += 1;
+    } else if (gap === 2 && progress.streakFreezes > 0) {
+      progress.streakFreezes -= 1;
+      progress.streakDays += 1;
+    } else {
+      progress.streakDays = 1;
+    }
+    progress.lastActiveDate = today;
+    if (progress.streakDays > progress.bestStreak) progress.bestStreak = progress.streakDays;
+    if (!progress.activeDates.includes(today)) {
+      progress.activeDates.push(today);
+      if (progress.activeDates.length > 60) progress.activeDates.shift();
+    }
+    saveProgress();
+    return true;
+  }
+
+  // Régénération automatique des cœurs toutes les 15 min
+  function syncHeartsRegen() {
+    if (progress.hearts >= MAX_HEARTS) {
+      progress.hearts = MAX_HEARTS;
+      progress.lastHeartTs = null;
+      return;
+    }
+    if (!progress.lastHeartTs) {
+      progress.lastHeartTs = Date.now();
+      return;
+    }
+    const elapsed = Date.now() - progress.lastHeartTs;
+    const gained = Math.floor(elapsed / HEART_REGEN_MS);
+    if (gained > 0) {
+      progress.hearts = Math.min(MAX_HEARTS, progress.hearts + gained);
+      progress.lastHeartTs = progress.hearts >= MAX_HEARTS ? null : progress.lastHeartTs + gained * HEART_REGEN_MS;
+      saveProgress();
+    }
+  }
+
+  function nextHeartCountdown() {
+    syncHeartsRegen();
+    if (progress.hearts >= MAX_HEARTS || !progress.lastHeartTs) return null;
+    const rem = Math.max(0, HEART_REGEN_MS - (Date.now() - progress.lastHeartTs));
+    const mins = Math.floor(rem / 60000);
+    const secs = Math.floor((rem % 60000) / 1000);
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function loseHeart() {
+    if (progress.infiniteHearts) return progress.hearts;
+    syncHeartsRegen();
+    if (progress.hearts > 0) {
+      progress.hearts -= 1;
+      if (!progress.lastHeartTs) progress.lastHeartTs = Date.now();
+      saveProgress();
+      updateStatusDisplays();
+    }
+    return progress.hearts;
+  }
+
+  function isXpBoostActive() {
+    return progress.xpBoostUntil && Date.now() < progress.xpBoostUntil;
+  }
+
+  function awardXp(baseXp, gemsGain = 0, { countLesson = false, countExtra = false } = {}) {
+    const mult = isXpBoostActive() ? 2 : 1;
+    const finalXp = baseXp * mult;
+    progress.xp += finalXp;
+    progress.gems += gemsGain;
+    const d = getTodayDaily();
+    d.xp += finalXp;
+    if (countLesson) d.lessons += 1;
+    if (countExtra) d.extras += 1;
+    const flameJustLit = touchDailyFlame();
+    saveProgress();
+    updateStatusDisplays();
+    return { xpAwarded: finalXp, streakJustValidated: flameJustLit, streakDays: progress.streakDays };
+  }
+
+  function recordMistake(q, sourceTitle) {
+    const uid = q._uid || (q.prompt + '_' + (q.type || ''));
+    if (!progress.mistakes.some(m => m.uid === uid)) {
+      progress.mistakes.unshift({ uid, q: { ...q, _uid: uid }, source: sourceTitle || 'Parcours' });
+      if (progress.mistakes.length > 25) progress.mistakes.pop();
+      saveProgress();
+    }
+  }
+
+  function clearMistake(uid) {
+    progress.mistakes = progress.mistakes.filter(m => m.uid !== uid);
+    saveProgress();
+  }
+
+  function markSolved(id, xpGain = 25) {
+    if (!progress.solved[id]) {
+      progress.solved[id] = Date.now();
+      progress.streak += 1;
+      awardXp(xpGain, 5, { countExtra: true });
+      syncLiveCounters();
+      return true;
+    }
+    return false;
+  }
+
+  function getTotalActivities() {
+    const courseExCount = COURSE.reduce((acc, ch) => acc + ch.exercises.length, 0);
+    const pathLessons = PARCOURS.reduce((acc, u) => acc + u.nodes.filter(n => n.type !== 'chest').length, 0);
+    return pathLessons + courseExCount + CONCOURS.length + ACTIVITIES.games.length + ACTIVITIES.debugs.length + ACTIVITIES.quizzes.length;
+  }
+
+  function getSolvedCount() {
+    const pathSolved = Object.keys(progress.pathDone).filter(id => !id.includes('_chest')).length;
+    return pathSolved + Object.keys(progress.solved).length;
+  }
+
+  function getCurrentLeague(xp) {
+    const list = FICHES.leagues || [];
+    let cur = list[0] || { name: 'Ligue Sup · Bizuth', minXp: 0, color: '#1CB0F6', icon: '🛡️', desc: '' };
+    for (const lg of list) {
+      if (xp >= lg.minXp) cur = lg;
+    }
+    const idx = list.indexOf(cur);
+    const next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null;
+    return { ...cur, next };
+  }
+
+  function getDailyQuests() {
+    const d = getTodayDaily();
+    return [
+      { id: 'q_xp', icon: '⚡', title: 'Gagner 50 XP aujourd\'hui', cur: Math.min(50, d.xp), target: 50, reward: 25, claimed: !!d.claimed.q_xp },
+      { id: 'q_les', icon: '🗺️', title: 'Terminer 2 leçons du Parcours', cur: Math.min(2, d.lessons), target: 2, reward: 25, claimed: !!d.claimed.q_les },
+      { id: 'q_ex', icon: '🏆', title: 'Valider 1 exo Concours, Bug ou Jeu', cur: Math.min(1, d.extras), target: 1, reward: 30, claimed: !!d.claimed.q_ex }
+    ];
+  }
+
+  function claimDailyQuest(qid) {
+    const d = getTodayDaily();
+    const q = getDailyQuests().find(x => x.id === qid);
+    if (!q || q.cur < q.target || q.claimed) return false;
+    d.claimed[qid] = true;
+    progress.gems += q.reward;
+    saveProgress();
+    updateStatusDisplays();
+    showToast(`🎁 Quête accomplie ! +${q.reward} 💎 Gemmes`);
+    return true;
+  }
+
+  function showToast(msg) {
+    const old = document.querySelector('.duo-toast');
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.className = 'duo-toast';
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.classList.add('show'), 20);
+    setTimeout(() => {
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 260);
+    }, 2800);
   }
 
   function syncLiveCounters() {
@@ -218,36 +460,8 @@ print(P)
     if (qSpan) qSpan.textContent = `${ACTIVITIES.quizzes.filter(q => progress.solved[q.id]).length}/${ACTIVITIES.quizzes.length}`;
   }
 
-  function markSolved(id, xpGain = 25) {
-    if (!progress.solved[id]) {
-      progress.solved[id] = Date.now();
-      progress.xp += xpGain;
-      progress.streak += 1;
-      saveProgress();
-      updateHeaderProgress();
-      syncLiveCounters();
-      return true;
-    }
-    return false;
-  }
-
-  function getTotalActivities() {
-    const courseExCount = COURSE.reduce((acc, ch) => acc + ch.exercises.length, 0);
-    return courseExCount + CONCOURS.length + ACTIVITIES.games.length + ACTIVITIES.debugs.length + ACTIVITIES.quizzes.length;
-  }
-
-  function getSolvedCount() {
-    return Object.keys(progress.solved).length;
-  }
-
-  function getRankInfo(xp) {
-    if (xp >= 2500) return { title: 'Major X-ENS', color: '#b45309' };
-    if (xp >= 1400) return { title: 'Admissible Mines/Centrale', color: '#e11d48' };
-    if (xp >= 750) return { title: 'Classe Étoile ★', color: '#2563eb' };
-    if (xp >= 350) return { title: 'Spé Confirmé', color: '#059669' };
-    if (xp >= 120) return { title: 'Sup Motivé', color: '#0d9488' };
-    return { title: 'Bizuth Python', color: '#0284c7' };
-  }
+  checkStreakOnLoad();
+  syncHeartsRegen();
 
   // ============================================================
   // 2. FORMATAGE MATHÉMATIQUE & COLORATION SYNTAXIQUE PYTHON
@@ -262,7 +476,6 @@ print(P)
 
   function renderMathExpr(tex) {
     let s = escapeHtml(tex);
-    // Fractions \frac{a}{b}
     for (let k = 0; k < 3; k++) {
       s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '<span class="m-frac"><span class="m-num">$1</span><span class="m-den">$2</span></span>');
       s = s.replace(/\\binom\{([^{}]+)\}\{([^{}]+)\}/g, '<span class="m-binom">(<span class="m-frac"><span class="m-num">$1</span><span class="m-den">$2</span></span>)</span>');
@@ -280,7 +493,9 @@ print(P)
       [/\\neg/g, '¬'], [/\\to/g, '→'], [/\\implies/g, '⇒'], [/\\iff/g, '⇔'],
       [/\\lfloor/g, '⌊'], [/\\rfloor/g, '⌋'], [/\\lceil/g, '⌈'], [/\\rceil/g, '⌉'],
       [/\\varphi/g, 'φ'], [/\\phi/g, 'φ'], [/\\pi/g, 'π'], [/\\Theta/g, 'Θ'],
+      [/\\Omega/g, 'Ω'], [/\\alpha/g, 'α'], [/\\Delta/g, 'Δ'], [/\\varepsilon/g, 'ε'],
       [/\\chi/g, 'χ'], [/\\mu/g, 'μ'], [/\\lambda/g, 'λ'], [/\\eps/g, 'ε'],
+      [/\\ll/g, '≪'], [/\\gg/g, '≫'],
       [/\\dots/g, '…'], [/\\cdots/g, '⋯'], [/\\log/g, 'log'], [/\\ln/g, 'ln'],
       [/\\max/g, 'max'], [/\\min/g, 'min'], [/\\bmod/g, 'mod'], [/\\pmod\{([^{}]+)\}/g, '(mod $1)'],
       [/\\pmod\s+(\w+)/g, '(mod $1)'], [/\\,/g, ' '], [/\\\{/g, '{'], [/\\\}/g, '}'], [/\\%/g, '%'], [/\{,\}/g, ','],
@@ -298,30 +513,27 @@ print(P)
 
   function formatProse(text) {
     if (!text) return '';
-    // Preserve intentional HTML tags in course sections while formatting markdown/math in exercise statements
     let s = String(text);
     const hasBlockHtml = /<(div|ul|ol|li|table|thead|tbody|tr|th|td|p)\b/i.test(s);
-    // Split out code ticks first
     const tokens = [];
     s = s.replace(/`([^`]+)`/g, (_, code) => {
       const idx = tokens.length;
       tokens.push(`<code class="inline-code">${escapeHtml(code)}</code>`);
       return `@@TOK${idx}@@`;
     });
-    // Inline math $...$
     s = s.replace(/\$([^$]+)\$/g, (_, tex) => {
       const idx = tokens.length;
       tokens.push(renderMathExpr(tex));
       return `@@TOK${idx}@@`;
     });
-    // Bold **...**
+    // Échapper tout '<tag...>' qui n'est pas une balise HTML intentionnelle (ex: <class 'int'>)
+    s = s.replace(/<(?!\/?(?:div|ul|ol|li|table|thead|tbody|tr|th|td|p|code|strong|em|br|span)\b)([^>]+)>/gi, '&lt;$1&gt;');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     if (!hasBlockHtml) {
       s = s.replace(/\n/g, '<br>');
     } else if (s.includes('<table')) {
       s = s.replace(/<table/g, '<div class="table-scroll"><table').replace(/<\/table>/g, '</table></div>');
     }
-    // Restore tokens
     s = s.replace(/@@TOK(\d+)@@/g, (_, i) => tokens[Number(i)]);
     return s;
   }
@@ -330,13 +542,16 @@ print(P)
     'False', 'None', 'True', 'and', 'as', 'assert', 'break', 'class', 'continue',
     'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global',
     'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass',
-    'raise', 'return', 'try', 'while', 'with', 'yield'
+    'raise', 'return', 'try', 'while', 'with', 'yield',
+    // SQL keywords for SQL guide highlighting
+    'SELECT', 'FROM', 'WHERE', 'JOIN', 'ON', 'GROUP', 'BY', 'HAVING', 'ORDER', 'DESC', 'ASC', 'LIMIT', 'AS', 'DISTINCT', 'AND', 'OR', 'NOT', 'NULL', 'IS', 'IN', 'EXCEPT', 'INTERSECT', 'UNION'
   ]);
   const PY_BUILTINS = new Set([
     'len', 'range', 'print', 'abs', 'min', 'max', 'sum', 'sorted', 'reversed',
     'enumerate', 'zip', 'map', 'filter', 'any', 'all', 'int', 'float', 'str',
     'bool', 'list', 'tuple', 'dict', 'set', 'chr', 'ord', 'round', 'pow',
-    'divmod', 'isinstance', 'type', 'input', 'deque', 'heapq', 'math', 'bisect', 'lru_cache'
+    'divmod', 'isinstance', 'type', 'input', 'deque', 'heapq', 'math', 'bisect', 'lru_cache',
+    'COUNT', 'AVG', 'SUM', 'MIN', 'MAX'
   ]);
 
   function highlightPython(code) {
@@ -348,15 +563,13 @@ print(P)
 
     while (i < n) {
       const ch = src[i];
-      // Comment
-      if (ch === '#') {
+      if (ch === '#' || (ch === '-' && src[i + 1] === '-')) {
         let j = i;
         while (j < n && src[j] !== '\n') j++;
         out += `<span class="tok-com">${escapeHtml(src.slice(i, j))}</span>`;
         i = j;
         continue;
       }
-      // String (including f/r prefix and triple quotes)
       if (ch === '"' || ch === "'" || ((ch === 'f' || ch === 'r' || ch === 'F' || ch === 'R') && (src[i + 1] === '"' || src[i + 1] === "'"))) {
         let j = i;
         if (ch !== '"' && ch !== "'") j++;
@@ -374,7 +587,6 @@ print(P)
         expectDefName = false;
         continue;
       }
-      // Decorator
       if (ch === '@') {
         let j = i + 1;
         while (j < n && /[A-Za-z0-9_.]/.test(src[j])) j++;
@@ -382,7 +594,6 @@ print(P)
         i = j;
         continue;
       }
-      // Number
       if (/[0-9]/.test(ch)) {
         let j = i;
         while (j < n && /[0-9._eExXbBoO+-]/.test(src[j])) {
@@ -394,7 +605,6 @@ print(P)
         expectDefName = false;
         continue;
       }
-      // Identifier / Keyword
       if (/[A-Za-z_\u00C0-\u024F]/.test(ch)) {
         let j = i;
         while (j < n && /[A-Za-z0-9_\u00C0-\u024F]/.test(src[j])) j++;
@@ -413,7 +623,6 @@ print(P)
         i = j;
         continue;
       }
-      // Operators
       if ('+-*/%=<>!&|^~'.includes(ch)) {
         out += `<span class="tok-op">${escapeHtml(ch)}</span>`;
         i++;
@@ -427,7 +636,7 @@ print(P)
   }
 
   // ============================================================
-  // 3. COMPOSANT ÉDITEUR PYTHON SYNTAX-HIGHLIGHTED
+  // 3. COMPOSANT ÉDITEUR PYTHON SYNTAX-HIGHLIGHTED + QUICK-KEYS
   // ============================================================
 
   function createCodeEditor(mountEl, initialCode, { onChange, onRun, height = '240px' } = {}) {
@@ -485,7 +694,6 @@ print(P)
         gHtml += `<div class="py-ln ${errorLine === i ? 'py-ln-err' : ''}">${i}</div>`;
       }
       gutter.innerHTML = gHtml;
-      // Auto-grow smoothly up to a sensible max
       const linesH = Math.max(parseInt(height, 10) || 240, count * 21 + 36);
       const capped = Math.min(linesH, 520);
       mountEl.querySelector('.py-editor').style.height = capped + 'px';
@@ -570,15 +778,15 @@ print(P)
     const draft = progress.drafts[ex.id];
     const initialCode = draft !== undefined ? draft : ex.starter;
     const isSolved = !!progress.solved[ex.id];
-    const accent = options.accent || (ex.concours ? CONCOURS_COLORS[ex.concours] : null) || ex.color || '#2563eb';
+    const accent = options.accent || (ex.concours ? CONCOURS_COLORS[ex.concours] : null) || ex.color || '#1CB0F6';
     const isDebug = !!options.isDebug;
 
     const badgesHtml = [];
     if (ex.concours) {
-      badgesHtml.push(`<span class="tag-pill" style="--tag-c:${CONCOURS_COLORS[ex.concours] || '#2563eb'}">${ex.concours} · ${ex.year}</span>`);
+      badgesHtml.push(`<span class="tag-pill" style="--tag-c:${CONCOURS_COLORS[ex.concours] || '#1CB0F6'}">${ex.concours} · ${ex.year}</span>`);
     }
     if (ex.theme) badgesHtml.push(`<span class="tag-subtle">${ex.theme}</span>`);
-    if (ex.category) badgesHtml.push(`<span class="tag-pill" style="--tag-c:#e11d48">Bug · ${ex.category}</span>`);
+    if (ex.category) badgesHtml.push(`<span class="tag-pill" style="--tag-c:#FF4B4B">Bug · ${ex.category}</span>`);
     if (ex.badge) badgesHtml.push(`<span class="tag-pill" style="--tag-c:${accent}">${ex.badge}</span>`);
     if (ex.complexity) badgesHtml.push(`<span class="tag-mono" title="Complexité visée">⏱ ${ex.complexity}</span>`);
     if (ex.difficulty) badgesHtml.push(renderDifficultyStars(ex.difficulty));
@@ -600,10 +808,9 @@ print(P)
             <span class="shortcut-hint">Ctrl+Entrée pour corriger</span>
           </div>
           <div class="toolbar-actions">
-            <button class="btn-ghost" id="btn-hint" type="button">💡 Indice</button>
-            <button class="btn-ghost" id="btn-sol" type="button">👁 Solution</button>
+            ${options.hideHelpers ? '' : '<button class="btn-ghost" id="btn-hint" type="button">💡 Indice</button><button class="btn-ghost" id="btn-sol" type="button">👁 Solution</button>'}
             <button class="btn-ghost" id="btn-reset" type="button">↺ Reset</button>
-            <button class="btn-run" id="btn-run" type="button" style="--btn-c:${accent}">▶ ${isDebug ? 'Tester & Corriger le bug' : 'Exécuter & Corriger'}</button>
+            <button class="btn-run duo-btn duo-btn-blue" id="btn-run" type="button">▶ ${isDebug ? 'CORRIGER LE BUG' : 'EXÉCUTER & VÉRIFIER'}</button>
           </div>
         </div>
 
@@ -623,11 +830,11 @@ print(P)
 
         <div id="st-feedback" class="feedback-zone">
           <div class="feedback-placeholder">
-            Écrivez votre fonction Python ci-dessus puis cliquez sur <strong>Exécuter &amp; Corriger</strong> (ou <code>Ctrl+Entrée</code>) pour lancer les tests automatiques et obtenir une correction détaillée de vos erreurs.
+            Écris ta fonction Python ci-dessus puis clique sur <strong>EXÉCUTER &amp; VÉRIFIER</strong> (ou <code>Ctrl+Entrée</code>) pour lancer la correction automatique et gagner des XP + Gemmes.
           </div>
         </div>
 
-        ${options.onNext ? `<div class="studio-footer"><button class="btn-next" id="btn-next-ex" type="button">${options.nextLabel || 'Exercice suivant →'}</button></div>` : ''}
+        ${options.onNext ? `<div class="studio-footer"><button class="duo-btn duo-btn-blue" id="btn-next-ex" type="button">${options.nextLabel || 'EXERCICE SUIVANT →'}</button></div>` : ''}
       </div>
     `;
 
@@ -670,12 +877,13 @@ print(P)
       editor.setErrorLine(firstErr ? firstErr.errorLine : null);
 
       if (report.passed) {
-        const newly = markSolved(ex.id, (ex.difficulty || 1) * 20);
+        const xpGain = (ex.difficulty || 1) * 20;
+        const newly = markSolved(ex.id, xpGain);
         solvedBadge.classList.remove('hidden');
         if (options.onSolved) options.onSolved(ex.id);
         feedbackEl.innerHTML = `
           <div class="diag-success">
-            <div class="diag-succ-title">🎉 Bravo ! Tous les tests (${report.passedCount}/${report.totalCount}) sont validés ! ${newly ? `<span class="xp-pop">+${(ex.difficulty || 1) * 20} XP</span>` : ''}</div>
+            <div class="diag-succ-title">🎉 Bravo ! Tous les tests (${report.passedCount}/${report.totalCount}) sont validés ! ${newly ? `<span class="xp-pop">+${xpGain} XP · +5 💎</span>` : ''}</div>
             <div class="diag-meta">⚡ ${report.totalSteps.toLocaleString('fr-FR')} opérations Python · ${report.elapsedMs} ms</div>
           </div>
           ${renderTestsList(report)}
@@ -683,7 +891,7 @@ print(P)
       } else {
         feedbackEl.innerHTML = `
           <div class="diag-partial">
-            <div class="diag-part-title">🔎 ${report.passedCount}/${report.totalCount} tests réussis — Analysez les explications ci-dessous pour corriger votre code</div>
+            <div class="diag-part-title">🔎 ${report.passedCount}/${report.totalCount} tests réussis — Analyse les explications ci-dessous pour corriger</div>
             <div class="diag-meta">⚡ ${report.totalSteps.toLocaleString('fr-FR')} opérations · ${report.elapsedMs} ms</div>
           </div>
           ${renderTestsList(report)}
@@ -717,9 +925,12 @@ print(P)
     }
 
     container.querySelector('#btn-run').onclick = runTests;
-    container.querySelector('#btn-hint').onclick = () => hintBox.classList.toggle('hidden');
-    container.querySelector('#btn-sol').onclick = () => solBox.classList.toggle('hidden');
-    container.querySelector('#btn-copy-sol').onclick = () => {
+    const hintBtn = container.querySelector('#btn-hint');
+    if (hintBtn) hintBtn.onclick = () => hintBox.classList.toggle('hidden');
+    const solBtn = container.querySelector('#btn-sol');
+    if (solBtn) solBtn.onclick = () => solBox.classList.toggle('hidden');
+    const copySolBtn = container.querySelector('#btn-copy-sol');
+    if (copySolBtn) copySolBtn.onclick = () => {
       editor.setValue(ex.solution);
       progress.drafts[ex.id] = ex.solution;
       saveProgress();
@@ -741,7 +952,10 @@ print(P)
   // ============================================================
 
   const state = {
-    tab: 'cours',            // 'cours' | 'concours' | 'labo' | 'sandbox'
+    tab: 'parcours',         // 'parcours' | 'cours' | 'concours' | 'labo' | 'sandbox' | 'ligues'
+    parcoursSection: 0,      // 0 = Tout voir, 1..4 = Section spécifique
+    activePopoverNodeId: null,
+    coursSub: 'chapters',    // 'chapters' | 'complexities' | 'proofs' | 'sql' | 'traps'
     chapterId: COURSE[0] ? COURSE[0].id : 'ch1',
     courseExIdx: 0,
     concoursFilter: {
@@ -752,13 +966,15 @@ print(P)
       status: 'Tous'
     },
     selectedConcoursId: CONCOURS[0] ? CONCOURS[0].id : 'cc001',
-    concoursMobileView: 'list', // 'list' | 'editor'
+    concoursMobileView: 'list',
     concoursFiltersOpen: false,
+    examSession: null,       // { concours, exercises: [], idx: 0, solvedIds: Set, endTs, finished: false }
+    examTimer: null,
     laboSub: 'games',        // 'games' | 'bugs' | 'quiz'
     selectedGameId: ACTIVITIES.games[0] ? ACTIVITIES.games[0].id : null,
-    gameMobilePane: 'code',  // 'code' | 'board'
+    gameMobilePane: 'code',
     selectedBugId: ACTIVITIES.debugs[0] ? ACTIVITIES.debugs[0].id : null,
-    bugMobileView: 'list',   // 'list' | 'editor'
+    bugMobileView: 'list',
     bugCategory: 'Tous',
     quizFilter: 'Tous',
     quizIdx: 0,
@@ -766,38 +982,851 @@ print(P)
     sandboxCode: SANDBOX_TEMPLATES[0].code
   };
 
-  function updateHeaderProgress() {
-    const solved = getSolvedCount();
-    const total = getTotalActivities();
-    const pct = total ? Math.round((solved / total) * 100) : 0;
-    const rank = getRankInfo(progress.xp);
-    const pill = document.getElementById('hdr-progress');
-    if (pill) {
-      pill.innerHTML = `
-        <span class="rank-dot" style="background:${rank.color}"></span>
-        <span class="prog-txt"><strong>${solved}</strong>/${total}</span>
-        <span class="prog-xp">${progress.xp} XP</span>
-        <span class="prog-bar-mini"><span style="width:${pct}%;background:${rank.color}"></span></span>
-      `;
+  // ============================================================
+  // 6. HELPERS LEÇONS DUOLINGO (VIES, FLAMME, REVISIONS, SAUT D'UNITÉ)
+  // ============================================================
+
+  function lessonHelpers() {
+    return {
+      escapeHtml,
+      formatProse,
+      highlightPython,
+      createCodeEditor,
+      getHearts: () => { syncHeartsRegen(); return progress.hearts; },
+      loseHeart,
+      isInfiniteHearts: () => !!progress.infiniteHearts,
+      getGems: () => progress.gems,
+      refillHeartsWithGems: (cost = 40) => {
+        if (progress.gems < cost) return false;
+        progress.gems -= cost;
+        progress.hearts = MAX_HEARTS;
+        progress.lastHeartTs = null;
+        saveProgress();
+        updateStatusDisplays();
+        return true;
+      },
+      enableInfiniteHearts: () => {
+        progress.infiniteHearts = true;
+        saveProgress();
+        updateStatusDisplays();
+      },
+      recordMistake,
+      clearMistake
+    };
+  }
+
+  function isUnitUnlocked(unit) {
+    if (unit.num === 1) return true;
+    if (progress.unlockedUnits[unit.id]) return true;
+    const prevUnit = PARCOURS.find(u => u.num === unit.num - 1);
+    if (!prevUnit) return true;
+    const prevBoss = prevUnit.nodes.find(n => n.kind === 'boss') || prevUnit.nodes[prevUnit.nodes.length - 1];
+    return !!(prevBoss && progress.pathDone[prevBoss.id]);
+  }
+
+  function getNodeStatus(unit, nodeIdx) {
+    const node = unit.nodes[nodeIdx];
+    const done = !!progress.pathDone[node.id];
+    if (!isUnitUnlocked(unit)) return 'locked';
+    if (done) return 'done';
+    // Check if all previous non-chest nodes in this unit are done (or first node of unlocked unit)
+    for (let i = 0; i < nodeIdx; i++) {
+      const prev = unit.nodes[i];
+      if (prev.type !== 'chest' && !progress.pathDone[prev.id]) {
+        return 'locked';
+      }
     }
+    return 'current';
+  }
+
+  function startParcoursNode(unit, node) {
+    syncHeartsRegen();
+    if (node.type === 'chest') {
+      if (!progress.pathDone[node.id]) {
+        progress.pathDone[node.id] = { count: 1, perfect: true, ts: Date.now() };
+        awardXp(node.xp || 25, node.gems || 25);
+        showToast(`🎁 Coffre ouvert ! +${node.xp || 25} XP et +${node.gems || 25} 💎`);
+        state.activePopoverNodeId = null;
+        renderActiveTab();
+      }
+      return;
+    }
+    if (!progress.infiniteHearts && progress.hearts <= 0) {
+      openHeartsShopModal();
+      return;
+    }
+
+    const alreadyDone = !!progress.pathDone[node.id];
+    LP.launchLesson({
+      title: `Unité ${unit.num} · ${node.title}`,
+      accent: unit.color,
+      mode: 'lesson',
+      nodeId: node.id,
+      unitId: unit.id,
+      questions: node.questions,
+      xpReward: alreadyDone ? 10 : (node.xp || 20),
+      gemsReward: alreadyDone ? 5 : (node.kind === 'boss' ? 25 : 10),
+      helpers: lessonHelpers(),
+      onStartHeartPractice: startHeartPractice,
+      onComplete: (info) => {
+        const prev = progress.pathDone[node.id] || { count: 0, perfect: false };
+        progress.pathDone[node.id] = {
+          count: prev.count + 1,
+          perfect: prev.perfect || info.perfect,
+          ts: Date.now()
+        };
+        // Débloquer l'unité suivante si Boss terminé
+        if (node.kind === 'boss') {
+          const nextU = PARCOURS.find(u => u.num === unit.num + 1);
+          if (nextU) progress.unlockedUnits[nextU.id] = true;
+        }
+        return awardXp(info.xp, info.gems, { countLesson: true });
+      },
+      onExit: () => {
+        state.activePopoverNodeId = null;
+        renderActiveTab();
+      }
+    });
+  }
+
+  function startUnitSkipTest(unit) {
+    syncHeartsRegen();
+    if (!progress.infiniteHearts && progress.hearts <= 0) {
+      openHeartsShopModal();
+      return;
+    }
+    // Rassembler 4 questions variées de l'unité précédente (ou de l'unité cible) pour valider le saut
+    const pool = [];
+    for (const n of unit.nodes) {
+      if (n.questions && n.questions.length) {
+        pool.push(n.questions[0]);
+      }
+    }
+    const questions = pool.slice(0, 4);
+    LP.launchLesson({
+      title: `Test de saut — Débloquer l'Unité ${unit.num}`,
+      accent: unit.color,
+      mode: 'skip',
+      nodeId: `skip_${unit.id}`,
+      unitId: unit.id,
+      questions,
+      xpReward: 40,
+      gemsReward: 20,
+      helpers: lessonHelpers(),
+      onStartHeartPractice: startHeartPractice,
+      onComplete: (info) => {
+        // Débloque cette unité et toutes les précédentes
+        for (const u of PARCOURS) {
+          if (u.num <= unit.num) progress.unlockedUnits[u.id] = true;
+        }
+        return awardXp(info.xp, info.gems, { countLesson: true });
+      },
+      onExit: () => {
+        state.activePopoverNodeId = null;
+        renderActiveTab();
+      }
+    });
+  }
+
+  function startHeartPractice() {
+    // 4 questions de révision issues des unités débloquées (priorité aux erreurs récentes!)
+    const pool = [];
+    for (const m of progress.mistakes.slice(0, 2)) {
+      pool.push(m.q);
+    }
+    const allQs = [];
+    for (const u of PARCOURS) {
+      if (isUnitUnlocked(u) || u.num <= 3) {
+        for (const n of u.nodes) {
+          if (n.questions) {
+            for (const q of n.questions) {
+              if (q.type !== 'code_mini') allQs.push(q);
+            }
+          }
+        }
+      }
+    }
+    while (pool.length < 4 && allQs.length) {
+      const pick = allQs.splice(Math.floor(Math.random() * allQs.length), 1)[0];
+      pool.push(pick);
+    }
+    LP.launchLesson({
+      title: 'Entraînement Cœur ❤️ (+1 Vie)',
+      accent: '#FF4B4B',
+      mode: 'hearts',
+      nodeId: 'heart_practice',
+      questions: pool.slice(0, 4),
+      xpReward: 15,
+      gemsReward: 5,
+      helpers: lessonHelpers(),
+      onComplete: (info) => {
+        const gain = info.perfect ? 2 : 1;
+        const before = progress.hearts;
+        progress.hearts = Math.min(MAX_HEARTS, progress.hearts + gain);
+        if (progress.hearts >= MAX_HEARTS) progress.lastHeartTs = null;
+        const res = awardXp(info.xp, info.gems, { countLesson: true });
+        return { ...res, heartsRestored: Math.max(0, progress.hearts - before) || gain };
+      },
+      onExit: () => renderActiveTab()
+    });
+  }
+
+  function startMistakesReview() {
+    if (!progress.mistakes.length) {
+      showToast('✨ Aucune erreur à réviser pour le moment — Bravo !');
+      return;
+    }
+    const qs = progress.mistakes.slice(0, 5).map(m => m.q);
+    LP.launchLesson({
+      title: `Révision de tes ${qs.length} erreur${qs.length > 1 ? 's' : ''} récente${qs.length > 1 ? 's' : ''}`,
+      accent: '#1CB0F6',
+      mode: 'mistakes',
+      nodeId: 'mistakes_review',
+      questions: qs,
+      xpReward: 20,
+      gemsReward: 10,
+      helpers: lessonHelpers(),
+      onComplete: (info) => awardXp(info.xp, info.gems, { countLesson: true }),
+      onExit: () => renderActiveTab()
+    });
   }
 
   // ============================================================
-  // 6. RENDU ONGLET 1 : COURS COMPLET (NIVEAU 0 -> EXPERT)
+  // 7. BARRE DE STATUT (FLAMME, GEMMES, VIES) & MODALES DUOLINGO
+  // ============================================================
+
+  function renderStatusStripHtml() {
+    syncHeartsRegen();
+    const lit = isFlameLitToday();
+    const inf = !!progress.infiniteHearts;
+    const boost = isXpBoostActive();
+    return `
+      <div class="duo-stats-strip">
+        ${boost ? `<span class="duo-boost-pill" title="Boost XP x2 actif !">⚡ x2</span>` : ''}
+        <button class="duo-stat-btn stat-flame ${lit ? 'lit' : ''}" data-open-modal="flame" type="button" title="Ta Flamme (Série quotidienne)">
+          <span class="ds-ico">🔥</span>
+          <span class="ds-val">${progress.streakDays}</span>
+        </button>
+        <button class="duo-stat-btn stat-gems" data-open-modal="shop" type="button" title="Tes Gemmes & Boutique">
+          <span class="ds-ico">💎</span>
+          <span class="ds-val">${progress.gems}</span>
+        </button>
+        <button class="duo-stat-btn stat-hearts ${progress.hearts <= 1 && !inf ? 'low' : ''}" data-open-modal="hearts" type="button" title="Tes Vies / Cœurs">
+          <span class="ds-ico">❤️</span>
+          <span class="ds-val">${inf ? '∞' : progress.hearts}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function updateStatusDisplays() {
+    document.querySelectorAll('.duo-stats-slot').forEach(slot => {
+      slot.innerHTML = renderStatusStripHtml();
+      bindStatusStripEvents(slot);
+    });
+    const rightRail = document.getElementById('duo-right-rail');
+    if (rightRail && !rightRail.classList.contains('hidden')) {
+      renderRightRail(rightRail);
+    }
+  }
+
+  function bindStatusStripEvents(root) {
+    root.querySelectorAll('[data-open-modal]').forEach(btn => {
+      btn.onclick = () => {
+        const kind = btn.dataset.openModal;
+        if (kind === 'flame') openFlameModal();
+        else if (kind === 'hearts' || kind === 'shop') openHeartsShopModal(kind);
+      };
+    });
+  }
+
+  function openFlameModal() {
+    const existing = document.getElementById('duo-modal');
+    if (existing) existing.remove();
+    const lit = isFlameLitToday();
+    const dayLabels = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
+    const last7 = [];
+    for (let off = -6; off <= 0; off++) {
+      const iso = todayIso(off);
+      const dt = new Date(iso + 'T12:00:00');
+      last7.push({
+        iso,
+        lbl: dayLabels[dt.getDay()],
+        done: progress.activeDates.includes(iso),
+        isToday: off === 0
+      });
+    }
+
+    const modal = document.createElement('div');
+    modal.id = 'duo-modal';
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <div class="modal-sheet duo-sheet">
+        <div class="modal-head">
+          <div class="duo-flame-hero">
+            <span class="dfh-ico ${lit ? 'lit' : ''}">🔥</span>
+            <div>
+              <h2 class="modal-title">${progress.streakDays} jour${progress.streakDays > 1 ? 's' : ''} de Flamme</h2>
+              <p class="page-sub">${lit ? 'Ta flamme est allumée aujourd\'hui ! Continue comme un Major.' : 'Termine 1 leçon ou 1 exercice aujourd\'hui pour allumer ta flamme !'}</p>
+            </div>
+          </div>
+          <button class="btn-ghost" id="close-duo-modal" type="button">✕ Fermer</button>
+        </div>
+
+        <div class="flame-week-card">
+          <div class="flame-week-row">
+            ${last7.map(d => `
+              <div class="fw-day ${d.done ? 'done' : ''} ${d.isToday ? 'today' : ''}">
+                <span class="fw-lbl">${d.lbl}</span>
+                <span class="fw-dot">${d.done ? '🔥' : ''}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="modal-kpis">
+          <div class="kpi-box"><div class="kpi-val" style="color:#FF9600">${progress.streakDays}</div><div class="kpi-lbl">Série actuelle</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#1CB0F6">${progress.bestStreak}</div><div class="kpi-lbl">Record perso</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#0284c7">🧊 ${progress.streakFreezes}</div><div class="kpi-lbl">Gels de série</div></div>
+        </div>
+
+        <div class="shop-item-row">
+          <div>
+            <strong>🧊 Gel de Série (Protection 1 jour)</strong>
+            <div class="muted-mini">Garde ta flamme intacte même si tu manques un jour de révision.</div>
+          </div>
+          <button class="duo-btn duo-btn-blue btn-sm-duo" id="buy-freeze" type="button" ${progress.gems < 60 ? 'disabled' : ''}>60 💎</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    modal.querySelector('#close-duo-modal').onclick = () => modal.remove();
+    const buyBtn = modal.querySelector('#buy-freeze');
+    if (buyBtn && progress.gems >= 60) {
+      buyBtn.onclick = () => {
+        progress.gems -= 60;
+        progress.streakFreezes += 1;
+        saveProgress();
+        updateStatusDisplays();
+        showToast('🧊 Gel de Série acheté ! Ta flamme est protégée.');
+        openFlameModal();
+      };
+    }
+  }
+
+  function openHeartsShopModal(focus = 'hearts') {
+    const existing = document.getElementById('duo-modal');
+    if (existing) existing.remove();
+    syncHeartsRegen();
+    const cd = nextHeartCountdown();
+    const inf = !!progress.infiniteHearts;
+    const boost = isXpBoostActive();
+
+    const heartsRow = Array.from({ length: MAX_HEARTS }, (_, i) =>
+      `<span class="big-heart ${i < progress.hearts || inf ? 'full' : 'empty'}">${inf ? '💙' : '❤️'}</span>`
+    ).join('');
+
+    const modal = document.createElement('div');
+    modal.id = 'duo-modal';
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <div class="modal-sheet duo-sheet">
+        <div class="modal-head">
+          <div>
+            <div class="tag-pill" style="--tag-c:#1CB0F6">💎 ${progress.gems} Gemmes disponibles</div>
+            <h2 class="modal-title">${focus === 'shop' ? 'Boutique & Vies PyPrépa' : 'Tes Vies (Cœurs)'}</h2>
+          </div>
+          <button class="btn-ghost" id="close-duo-modal" type="button">✕ Fermer</button>
+        </div>
+
+        <div class="hearts-hero-card">
+          <div class="big-hearts-row">${heartsRow}</div>
+          <div class="hearts-status-txt">
+            ${inf
+              ? '<strong>Mode Vies Infinies actif 💙</strong> — Révision intensive sans blocage !'
+              : progress.hearts >= MAX_HEARTS
+                ? '<strong>Tes vies sont au maximum (5/5) !</strong>'
+                : `<strong>${progress.hearts}/${MAX_HEARTS} vies restantes</strong> · Prochaine vie dans <code>${cd}</code>`}
+          </div>
+        </div>
+
+        <div class="shop-list">
+          <div class="shop-item-row">
+            <div>
+              <strong>❤️ Entraînement Cœur gratuit</strong>
+              <div class="muted-mini">4 questions de révision rapide → regagne +1 ❤️ (+2 ❤️ si parfait).</div>
+            </div>
+            <button class="duo-btn duo-btn-blue btn-sm-duo" id="act-heart-practice" type="button">RÉVISER</button>
+          </div>
+
+          <div class="shop-item-row">
+            <div>
+              <strong>❤️ Recharger 5/5 Vies instantanément</strong>
+              <div class="muted-mini">Remplit immédiatement tous tes cœurs.</div>
+            </div>
+            <button class="duo-btn duo-btn-amber btn-sm-duo" id="buy-refill" type="button" ${progress.gems < 40 || progress.hearts >= MAX_HEARTS ? 'disabled' : ''}>40 💎</button>
+          </div>
+
+          <div class="shop-item-row">
+            <div>
+              <strong>⚡ Boost XP ×2 (15 minutes)</strong>
+              <div class="muted-mini">${boost ? 'Actif en ce moment ! Tous tes XP sont doublés.' : 'Double tous tes XP sur le Parcours et les Concours.'}</div>
+            </div>
+            <button class="duo-btn duo-btn-blue btn-sm-duo" id="buy-boost" type="button" ${progress.gems < 50 || boost ? 'disabled' : ''}>${boost ? 'ACTIF' : '50 💎'}</button>
+          </div>
+
+          <div class="shop-item-row">
+            <div>
+              <strong>🧊 Gel de Série (tu en as ${progress.streakFreezes})</strong>
+              <div class="muted-mini">Protège automatiquement ta flamme si tu rates 1 jour.</div>
+            </div>
+            <button class="duo-btn duo-btn-blue btn-sm-duo" id="buy-freeze-2" type="button" ${progress.gems < 60 ? 'disabled' : ''}>60 💎</button>
+          </div>
+
+          <div class="shop-item-row">
+            <div>
+              <strong>∞ Mode Vies Infinies (Veille de DS / Concours)</strong>
+              <div class="muted-mini">Active ou désactive la perte de vies pendant les leçons.</div>
+            </div>
+            <button class="duo-btn ${inf ? 'duo-btn-blue' : 'duo-btn-ghost'} btn-sm-duo" id="toggle-inf-hearts" type="button">${inf ? 'ACTIVÉ' : 'ACTIVER'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    modal.querySelector('#close-duo-modal').onclick = () => modal.remove();
+    modal.querySelector('#act-heart-practice').onclick = () => { modal.remove(); startHeartPractice(); };
+    const refillBtn = modal.querySelector('#buy-refill');
+    if (refillBtn && progress.gems >= 40 && progress.hearts < MAX_HEARTS) {
+      refillBtn.onclick = () => {
+        progress.gems -= 40;
+        progress.hearts = MAX_HEARTS;
+        progress.lastHeartTs = null;
+        saveProgress();
+        updateStatusDisplays();
+        showToast('❤️ Vies rechargées à 5/5 !');
+        openHeartsShopModal(focus);
+      };
+    }
+    const boostBtn = modal.querySelector('#buy-boost');
+    if (boostBtn && progress.gems >= 50 && !boost) {
+      boostBtn.onclick = () => {
+        progress.gems -= 50;
+        progress.xpBoostUntil = Date.now() + 15 * 60 * 1000;
+        saveProgress();
+        updateStatusDisplays();
+        showToast('⚡ Boost XP ×2 activé pendant 15 minutes !');
+        openHeartsShopModal(focus);
+      };
+    }
+    const freezeBtn = modal.querySelector('#buy-freeze-2');
+    if (freezeBtn && progress.gems >= 60) {
+      freezeBtn.onclick = () => {
+        progress.gems -= 60;
+        progress.streakFreezes += 1;
+        saveProgress();
+        updateStatusDisplays();
+        showToast('🧊 +1 Gel de Série ajouté !');
+        openHeartsShopModal(focus);
+      };
+    }
+    modal.querySelector('#toggle-inf-hearts').onclick = () => {
+      progress.infiniteHearts = !progress.infiniteHearts;
+      saveProgress();
+      updateStatusDisplays();
+      openHeartsShopModal(focus);
+    };
+  }
+
+  // ============================================================
+  // 8. RAIL DROIT DUOLINGO (QUÊTES DU JOUR, LIGUE, RÉVISION ERREURS)
+  // ============================================================
+
+  function renderRightRail(rail) {
+    const lg = getCurrentLeague(progress.xp);
+    const quests = getDailyQuests();
+    const nextPct = lg.next
+      ? Math.min(100, Math.round(((progress.xp - lg.minXp) / Math.max(1, lg.next.minXp - lg.minXp)) * 100))
+      : 100;
+
+    rail.innerHTML = `
+      <div class="duo-right-inner">
+        <div class="duo-stats-slot">${renderStatusStripHtml()}</div>
+
+        <section class="duo-widget-card">
+          <div class="dw-head">
+            <h3>${lg.icon} ${escapeHtml(lg.name)}</h3>
+            <button class="dw-link" id="rw-go-league" type="button">VOIR TOUT</button>
+          </div>
+          <div class="dw-league-body">
+            <div class="dw-xp-big">${progress.xp} <span>XP</span></div>
+            <div class="dw-bar"><div class="dw-bar-fill" style="width:${nextPct}%;background:${lg.color}"></div></div>
+            <div class="dw-sub">${lg.next ? `Encore <strong>${lg.next.minXp - progress.xp} XP</strong> pour la ${escapeHtml(lg.next.name)}` : '👑 Sommet absolu atteint : Major X-ENS !'}</div>
+          </div>
+        </section>
+
+        <section class="duo-widget-card">
+          <div class="dw-head">
+            <h3>🎯 Quêtes du jour</h3>
+            <span class="dw-mini">${quests.filter(q => q.cur >= q.target).length}/${quests.length}</span>
+          </div>
+          <div class="dw-quests-list">
+            ${quests.map(q => {
+              const pct = Math.min(100, Math.round((q.cur / q.target) * 100));
+              const done = q.cur >= q.target;
+              return `
+                <div class="dw-quest-item">
+                  <div class="dw-q-top">
+                    <span>${q.icon} ${escapeHtml(q.title)}</span>
+                    ${done && !q.claimed
+                      ? `<button class="dw-claim-btn" data-claim="${q.id}" type="button">+${q.reward} 💎</button>`
+                      : `<span class="dw-q-cnt">${q.claimed ? '✓' : `${q.cur}/${q.target}`}</span>`}
+                  </div>
+                  <div class="dw-bar"><div class="dw-bar-fill" style="width:${pct}%;background:${done ? '#58CC02' : '#1CB0F6'}"></div></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="duo-widget-card dw-review-card">
+          <div class="dw-head">
+            <h3>🔁 Salle d'Entraînement</h3>
+          </div>
+          <p class="dw-sub">Consolide tes points faibles et recharge tes vies à tout moment.</p>
+          <div class="dw-btn-stack">
+            <button class="duo-btn duo-btn-blue btn-full-duo" id="rw-mistakes" type="button">
+              🎯 Réviser mes erreurs (${progress.mistakes.length})
+            </button>
+            <button class="duo-btn duo-btn-ghost btn-full-duo" id="rw-hearts" type="button">
+              ❤️ Regagner +1 Vie
+            </button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    bindStatusStripEvents(rail);
+    rail.querySelector('#rw-go-league').onclick = () => switchTab('ligues');
+    rail.querySelector('#rw-mistakes').onclick = startMistakesReview;
+    rail.querySelector('#rw-hearts').onclick = startHeartPractice;
+    rail.querySelectorAll('[data-claim]').forEach(btn => {
+      btn.onclick = () => {
+        if (claimDailyQuest(btn.dataset.claim)) renderRightRail(rail);
+      };
+    });
+  }
+
+  // ============================================================
+  // 9. ONGLET 1 : PARCOURS DUOLINGO BLEU (12 UNITÉS, COURBE EN S)
+  // ============================================================
+
+  function nodeIconSvg(icon, status) {
+    const fill = status === 'locked' ? '#afafaf' : '#ffffff';
+    if (icon === 'chest') {
+      return status === 'done'
+        ? `<svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect x="4" y="13" width="24" height="14" rx="3" fill="#FFC800" stroke="#B45309" stroke-width="2"/><path d="M4 13 L8 6 H24 L28 13 Z" fill="#FDE047" stroke="#B45309" stroke-width="2"/><rect x="13" y="14" width="6" height="5" rx="1.5" fill="#fff"/></svg>`
+        : `<svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect x="4" y="12" width="24" height="15" rx="3" fill="#FF9600" stroke="#B45309" stroke-width="2"/><rect x="4" y="10" width="24" height="6" rx="2" fill="#FFC800" stroke="#B45309" stroke-width="2"/><rect x="13" y="13" width="6" height="6" rx="1.5" fill="#fff" stroke="#B45309" stroke-width="1.5"/></svg>`;
+    }
+    if (status === 'done') {
+      return icon === 'trophy'
+        ? `<svg width="30" height="30" viewBox="0 0 24 24" fill="${fill}"><path d="M7 4h10v3a5 5 0 0 1-10 0V4zm-3 1h2v3a3 3 0 0 1-2-2.8V5zm16 0h-2v3a3 3 0 0 0 2-2.8V5zM11 13h2v4h3v2H8v-2h3v-4z"/></svg>`
+        : `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="${fill}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+    }
+    if (icon === 'trophy') {
+      return `<svg width="28" height="28" viewBox="0 0 24 24" fill="${fill}"><path d="M7 4h10v3a5 5 0 0 1-10 0V4zm-3 1h2v3a3 3 0 0 1-2-2.8V5zm16 0h-2v3a3 3 0 0 0 2-2.8V5zM11 13h2v4h3v2H8v-2h3v-4z"/></svg>`;
+    }
+    if (icon === 'code') {
+      return `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="${fill}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 6 2 12 8 18"/><polyline points="16 6 22 12 16 18"/></svg>`;
+    }
+    if (icon === 'bug') {
+      return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${fill}" stroke-width="2.3" stroke-linecap="round"><rect x="8" y="7" width="8" height="11" rx="4"/><path d="M12 7V4M8 10H4M20 10h-4M8 15H4M20 15h-4M9 5l-2-2M15 5l2-2"/></svg>`;
+    }
+    if (icon === 'puzzle') {
+      return `<svg width="26" height="26" viewBox="0 0 24 24" fill="${fill}"><path d="M11 3a2 2 0 0 1 2 2v1h4a2 2 0 0 1 2 2v4h-1a2 2 0 1 0 0 4h1v3a2 2 0 0 1-2 2h-4v-1a2 2 0 1 0-4 0v1H6a2 2 0 0 1-2-2v-3h1a2 2 0 1 0 0-4H4V8a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2z"/></svg>`;
+    }
+    // Star (default)
+    return `<svg width="28" height="28" viewBox="0 0 24 24" fill="${fill}"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>`;
+  }
+
+  function renderParcoursTab(main) {
+    window.GamesUI && window.GamesUI.stopActiveTimer();
+    const units = state.parcoursSection === 0
+      ? PARCOURS
+      : PARCOURS.filter(u => u.section === state.parcoursSection);
+
+    const totalLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest').length, 0);
+    const doneLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest' && progress.pathDone[n.id]).length, 0);
+    const pathPct = totalLessons ? Math.round((doneLessons / totalLessons) * 100) : 0;
+
+    // Offsets en S pour chaque étape d'une unité (6 étapes)
+    const curveOffsets = [0, -52, -74, -46, 8, 52];
+    let lastSection = null;
+    let firstCurrentFound = false;
+
+    const unitsHtml = units.map((unit, uIdx) => {
+      const unlocked = isUnitUnlocked(unit);
+      const secHeader = unit.section !== lastSection
+        ? `<div class="duo-section-divider"><span>${escapeHtml(unit.sectionTitle)}</span></div>`
+        : '';
+      lastSection = unit.section;
+
+      const unitLessons = unit.nodes.filter(n => n.type !== 'chest');
+      const unitDone = unitLessons.filter(n => progress.pathDone[n.id]).length;
+      const flipSide = uIdx % 2 === 1 ? -1 : 1;
+
+      const nodesHtml = unit.nodes.map((node, nIdx) => {
+        const status = getNodeStatus(unit, nIdx);
+        const offset = curveOffsets[nIdx % curveOffsets.length] * flipSide;
+        const isCurrent = status === 'current' && !firstCurrentFound;
+        if (isCurrent) firstCurrentFound = true;
+        const isGold = status === 'done' && (node.kind === 'boss' || (progress.pathDone[node.id] && progress.pathDone[node.id].perfect));
+        const isPopOpen = state.activePopoverNodeId === node.id;
+
+        const btnStyle = status === 'locked'
+          ? ''
+          : isGold
+            ? `--nc:#FFC800;--ncd:#E5A400;`
+            : `--nc:${unit.color};--ncd:${unit.colorDark};`;
+
+        const mascotAside = nIdx === 2
+          ? `<div class="path-mascot-side ${flipSide > 0 ? 'side-right' : 'side-left'}">
+              ${LP.mascotSvg(unlocked ? (unitDone === unitLessons.length ? 'celebrate' : 'happy') : 'sad', 74)}
+              <span class="pm-unit-tag">${unitDone}/${unitLessons.length} ★</span>
+            </div>`
+          : '';
+
+        let popHtml = '';
+        if (isPopOpen) {
+          if (!unlocked) {
+            popHtml = `
+              <div class="node-popover pop-locked">
+                <div class="np-arrow"></div>
+                <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
+                <div class="np-sub">Termine l'unité précédente ou prouve ton niveau pour sauter directement ici !</div>
+                <button class="duo-btn duo-btn-blue btn-full-duo" data-skip-unit="${unit.id}" type="button">PASSER LE TEST DE L'UNITÉ ${unit.num}</button>
+              </div>
+            `;
+          } else if (status === 'locked') {
+            popHtml = `
+              <div class="node-popover pop-locked">
+                <div class="np-arrow"></div>
+                <div class="np-title">🔒 ${escapeHtml(node.title)}</div>
+                <div class="np-sub">Valide les étapes précédentes de l'Unité ${unit.num} pour débloquer cette leçon !</div>
+              </div>
+            `;
+          } else if (node.type === 'chest') {
+            popHtml = `
+              <div class="node-popover" style="--nc:${unit.color};--ncd:${unit.colorDark}">
+                <div class="np-arrow"></div>
+                <div class="np-title">🎁 ${escapeHtml(node.title)}</div>
+                <div class="np-sub">${status === 'done' ? 'Coffre déjà ouvert !' : `Ouvre ce coffre pour gagner +${node.xp} XP et +${node.gems} 💎 !`}</div>
+                ${status === 'done' ? '' : `<button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">OUVRIR LE COFFRE</button>`}
+              </div>
+            `;
+          } else {
+            const qCnt = node.questions ? node.questions.length : 0;
+            popHtml = `
+              <div class="node-popover" style="--nc:${isGold ? '#E5A400' : unit.color};--ncd:${isGold ? '#B45309' : unit.colorDark}">
+                <div class="np-arrow"></div>
+                <div class="np-title">${escapeHtml(node.title)}</div>
+                <div class="np-sub">${qCnt} questions variées · ${status === 'done' ? 'Leçon maîtrisée ✓' : 'Étape active'}</div>
+                <button class="duo-btn duo-btn-white btn-full-duo" data-launch-node="${unit.id}:${node.id}" type="button">
+                  ${status === 'done' ? 'S\'ENTRAÎNER +10 XP' : `COMMENCER +${node.xp} XP`}
+                </button>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="path-row">
+            ${mascotAside}
+            <div class="path-node-anchor" style="--ox:${offset}px">
+              ${isCurrent ? `<div class="start-float-bubble" style="color:${unit.color}">COMMENCER</div>` : ''}
+              <div class="path-node-ring-wrap ${isCurrent ? 'has-ring' : ''}">
+                <button class="path-node st-${status} ${isGold ? 'st-gold' : ''} ${node.type === 'chest' ? 'st-chest' : ''}"
+                        data-node-pop="${node.id}"
+                        data-unit="${unit.id}"
+                        style="${btnStyle}"
+                        type="button"
+                        aria-label="${escapeHtml(node.title)}">
+                  ${nodeIconSvg(node.icon, status)}
+                </button>
+              </div>
+              <div class="path-node-lbl">${escapeHtml(node.title)}</div>
+              ${popHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        ${secHeader}
+        <section class="duo-unit-block ${unlocked ? '' : 'unit-locked'}" id="unit-${unit.id}">
+          <header class="duo-unit-banner" style="--uc:${unit.color};--ucd:${unit.colorDark}">
+            <div class="dub-text">
+              <div class="dub-kicker">UNITÉ ${unit.num} · ${unitDone}/${unitLessons.length} LEÇONS ${unlocked ? '' : '🔒'}</div>
+              <h2 class="dub-title">${escapeHtml(unit.title)}</h2>
+              <p class="dub-sub">${escapeHtml(unit.subtitle)}</p>
+            </div>
+            <div class="dub-actions">
+              <button class="dub-guide-btn" data-open-guide="${unit.chapterId}" type="button" title="Ouvrir le cours complet de cette unité">
+                📖 GUIDE
+              </button>
+              ${!unlocked ? `<button class="dub-skip-btn" data-skip-unit="${unit.id}" type="button">🔓 SAUTER ICI</button>` : ''}
+            </div>
+          </header>
+          <div class="duo-path-track">
+            ${nodesHtml}
+          </div>
+        </section>
+      `;
+    }).join('');
+
+    main.innerHTML = `
+      <div class="parcours-page">
+        <div class="parcours-top-strip">
+          <div class="pt-info">
+            <h1 class="pt-title">Parcours Major Python CPGE</h1>
+            <div class="pt-prog-row">
+              <div class="dw-bar pt-bar"><div class="dw-bar-fill" style="width:${pathPct}%;background:#1CB0F6"></div></div>
+              <span class="pt-pct">${doneLessons}/${totalLessons} leçons (${pathPct}%)</span>
+            </div>
+          </div>
+          <div class="pt-section-chips">
+            ${[
+              { id: 0, lbl: 'Tout (12)' },
+              { id: 1, lbl: 'S1 · Niv. 0' },
+              { id: 2, lbl: 'S2 · Structures' },
+              { id: 3, lbl: 'S3 · Algo Spé' },
+              { id: 4, lbl: 'S4 · Concours' }
+            ].map(s => `
+              <button class="c-chip ${state.parcoursSection === s.id ? 'active' : ''}" data-psec="${s.id}" style="--cc:#1CB0F6" type="button">${s.lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="mobile-quick-quests">
+          <button class="mq-pill" id="mob-mistakes-btn" type="button">🎯 Erreurs (${progress.mistakes.length})</button>
+          <button class="mq-pill" id="mob-hearts-btn" type="button">❤️ +1 Vie gratuite</button>
+          <button class="mq-pill" id="mob-leagues-btn" type="button">🛡️ Ligues & Quêtes</button>
+        </div>
+
+        <div class="duo-units-stack">${unitsHtml}</div>
+      </div>
+    `;
+
+    // Bind section filter chips
+    main.querySelectorAll('[data-psec]').forEach(btn => {
+      btn.onclick = () => {
+        state.parcoursSection = Number(btn.dataset.psec);
+        state.activePopoverNodeId = null;
+        renderParcoursTab(main);
+      };
+    });
+
+    // Mobile quick buttons
+    const mm = main.querySelector('#mob-mistakes-btn');
+    if (mm) mm.onclick = startMistakesReview;
+    const mh = main.querySelector('#mob-hearts-btn');
+    if (mh) mh.onclick = startHeartPractice;
+    const ml = main.querySelector('#mob-leagues-btn');
+    if (ml) ml.onclick = () => switchTab('ligues');
+
+    // Bind GUIDE buttons -> jump to Cours chapter
+    main.querySelectorAll('[data-open-guide]').forEach(btn => {
+      btn.onclick = () => {
+        state.coursSub = 'chapters';
+        state.chapterId = btn.dataset.openGuide;
+        state.courseExIdx = 0;
+        switchTab('cours');
+      };
+    });
+
+    // Bind Node clicks -> toggle popover (or open chest immediately if current)
+    main.querySelectorAll('[data-node-pop]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const nid = btn.dataset.nodePop;
+        state.activePopoverNodeId = (state.activePopoverNodeId === nid) ? null : nid;
+        renderParcoursTab(main);
+      };
+    });
+
+    // Bind Launch lesson inside popover
+    main.querySelectorAll('[data-launch-node]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const [uid, nid] = btn.dataset.launchNode.split(':');
+        const unit = PARCOURS.find(u => u.id === uid);
+        const node = unit && unit.nodes.find(n => n.id === nid);
+        if (unit && node) startParcoursNode(unit, node);
+      };
+    });
+
+    // Bind Skip-ahead unit test
+    main.querySelectorAll('[data-skip-unit]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const unit = PARCOURS.find(u => u.id === btn.dataset.skipUnit);
+        if (unit) startUnitSkipTest(unit);
+      };
+    });
+  }
+
+  // ============================================================
+  // 10. ONGLET 2 : COURS COMPLET (12 CHAPITRES) + FICHES MAJOR
   // ============================================================
 
   function renderCoursTab(main) {
     window.GamesUI && window.GamesUI.stopActiveTimer();
+    const subTabs = [
+      { id: 'chapters', lbl: '📘 12 Chapitres', color: '#1CB0F6' },
+      { id: 'complexities', lbl: '⚡ Complexités', color: '#2563EB' },
+      { id: 'proofs', lbl: '🧠 Preuves & Invariants', color: '#059669' },
+      { id: 'sql', lbl: '🗄️ Mémo SQL', color: '#0891B2' },
+      { id: 'traps', lbl: '🚨 Top 15 Pièges', color: '#FF4B4B' }
+    ];
+
+    main.innerHTML = `
+      <div class="cours-hub">
+        <div class="subtab-strip-card">
+          <div class="subtab-strip">
+            ${subTabs.map(t => `
+              <button class="subtab-btn ${state.coursSub === t.id ? 'active' : ''}" data-csub="${t.id}" style="--st-c:${t.color}" type="button">${t.lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div id="cours-sub-body"></div>
+      </div>
+    `;
+
+    main.querySelectorAll('[data-csub]').forEach(btn => {
+      btn.onclick = () => { state.coursSub = btn.dataset.csub; renderCoursTab(main); };
+    });
+
+    const body = main.querySelector('#cours-sub-body');
+    if (state.coursSub === 'chapters') renderChaptersView(body);
+    else if (state.coursSub === 'complexities') renderComplexitiesFiche(body);
+    else if (state.coursSub === 'proofs') renderProofsFiche(body);
+    else if (state.coursSub === 'sql') renderSqlFiche(body);
+    else renderTrapsFiche(body);
+  }
+
+  function renderChaptersView(container) {
     const ch = COURSE.find(c => c.id === state.chapterId) || COURSE[0];
     const chIdx = COURSE.indexOf(ch);
     const activeEx = ch.exercises[state.courseExIdx] || ch.exercises[0];
 
     const tiers = [
-      { label: 'Niveau 0 · Débutant', match: c => c.levelNum === 0, color: '#2563eb' },
+      { label: 'Niveau 0 · Débutant', match: c => c.levelNum === 0, color: '#1CB0F6' },
       { label: 'Niveau 1 · Fondamentaux', match: c => c.levelNum === 1, color: '#0d9488' },
-      { label: 'Niveau 2 · Intermédiaire', match: c => c.levelNum === 2, color: '#d97706' },
+      { label: 'Niveau 2 · Intermédiaire', match: c => c.levelNum === 2, color: '#FF9600' },
       { label: 'Niveau 3 · Avancé', match: c => c.levelNum === 3, color: '#0891b2' },
-      { label: 'Niveau 4 · Expert Concours', match: c => c.levelNum === 4, color: '#e11d48' }
+      { label: 'Niveau 4 · Expert Concours', match: c => c.levelNum === 4, color: '#FF4B4B' }
     ];
 
     const railHtml = tiers.map(t => {
@@ -845,7 +1874,7 @@ print(P)
       </section>
     `).join('');
 
-    main.innerHTML = `
+    container.innerHTML = `
       <div class="cours-layout">
         <aside class="cours-rail">
           <div class="rail-header">
@@ -871,6 +1900,7 @@ print(P)
             <div class="ch-banner-top">
               <span class="tag-pill" style="--tag-c:${ch.color}">Chapitre ${ch.num} · ${ch.level}</span>
               <span class="tag-subtle">⏱ ${ch.duration}</span>
+              <button class="btn-mini" id="ch-go-parcours" type="button">🗺️ Faire l'Unité ${ch.num} du Parcours</button>
             </div>
             <h1 class="ch-banner-title">${escapeHtml(ch.title)}</h1>
             <p class="ch-banner-sub">${escapeHtml(ch.subtitle)}</p>
@@ -899,29 +1929,29 @@ print(P)
           </section>
 
           <div class="ch-nav-footer">
-            ${chIdx > 0 ? `<button class="btn-secondary" id="prev-ch" type="button">← Ch.${COURSE[chIdx - 1].num} : ${escapeHtml(COURSE[chIdx - 1].title)}</button>` : '<span></span>'}
-            ${chIdx < COURSE.length - 1 ? `<button class="btn-primary-sm" id="next-ch" type="button">Ch.${COURSE[chIdx + 1].num} : ${escapeHtml(COURSE[chIdx + 1].title)} →</button>` : `<button class="btn-primary-sm" id="go-concours" type="button">Passer à la Banque Concours (${CONCOURS.length} exos) →</button>`}
+            ${chIdx > 0 ? `<button class="duo-btn duo-btn-ghost" id="prev-ch" type="button">← Ch.${COURSE[chIdx - 1].num} : ${escapeHtml(COURSE[chIdx - 1].title)}</button>` : '<span></span>'}
+            ${chIdx < COURSE.length - 1 ? `<button class="duo-btn duo-btn-blue" id="next-ch" type="button">Ch.${COURSE[chIdx + 1].num} : ${escapeHtml(COURSE[chIdx + 1].title)} →</button>` : `<button class="duo-btn duo-btn-blue" id="go-concours" type="button">Banque Concours (${CONCOURS.length} exos) →</button>`}
           </div>
         </div>
       </div>
     `;
 
-    // Bind chapter selection
-    main.querySelectorAll('[data-ch]').forEach(btn => {
-      btn.onclick = () => { state.chapterId = btn.dataset.ch; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
+    container.querySelectorAll('[data-ch]').forEach(btn => {
+      btn.onclick = () => { state.chapterId = btn.dataset.ch; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
     });
-    const mobSel = main.querySelector('#mob-ch');
-    if (mobSel) mobSel.onchange = () => { state.chapterId = mobSel.value; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
-    const mobPrev = main.querySelector('#mob-ch-prev');
-    if (mobPrev && chIdx > 0) mobPrev.onclick = () => { state.chapterId = COURSE[chIdx - 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
-    const mobNext = main.querySelector('#mob-ch-next');
-    if (mobNext && chIdx < COURSE.length - 1) mobNext.onclick = () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
+    const mobSel = container.querySelector('#mob-ch');
+    if (mobSel) mobSel.onchange = () => { state.chapterId = mobSel.value; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
+    const mobPrev = container.querySelector('#mob-ch-prev');
+    if (mobPrev && chIdx > 0) mobPrev.onclick = () => { state.chapterId = COURSE[chIdx - 1].id; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
+    const mobNext = container.querySelector('#mob-ch-next');
+    if (mobNext && chIdx < COURSE.length - 1) mobNext.onclick = () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
+    const goP = container.querySelector('#ch-go-parcours');
+    if (goP) goP.onclick = () => { state.parcoursSection = 0; switchTab('parcours'); };
 
-    // Bind live snippet execution inside course
-    main.querySelectorAll('[data-run-sec]').forEach(btn => {
+    container.querySelectorAll('[data-run-sec]').forEach(btn => {
       btn.onclick = () => {
         const idx = Number(btn.dataset.runSec);
-        const outEl = main.querySelector(`#snip-out-${idx}`);
+        const outEl = container.querySelector(`#snip-out-${idx}`);
         const res = Py.runFreeCode(ch.sections[idx].code);
         outEl.classList.remove('hidden');
         if (res.ok) {
@@ -932,46 +1962,261 @@ print(P)
       };
     });
 
-    // Bind exercise switcher
-    main.querySelectorAll('[data-exi]').forEach(btn => {
-      btn.onclick = () => { state.courseExIdx = Number(btn.dataset.exi); renderCoursTab(main); };
+    container.querySelectorAll('[data-exi]').forEach(btn => {
+      btn.onclick = () => { state.courseExIdx = Number(btn.dataset.exi); renderChaptersView(container); };
     });
 
-    // Mount chapter exercise studio
-    mountExerciseStudio(main.querySelector('#course-ex-studio'), activeEx, {
+    mountExerciseStudio(container.querySelector('#course-ex-studio'), activeEx, {
       accent: ch.color,
       editorHeight: '210px',
       onSolved: () => {
-        const tabBtn = main.querySelector(`[data-exi="${state.courseExIdx}"]`);
+        const tabBtn = container.querySelector(`[data-exi="${state.courseExIdx}"]`);
         if (tabBtn && !tabBtn.classList.contains('done')) {
           tabBtn.classList.add('done');
           tabBtn.textContent = '✓ Exo ' + (state.courseExIdx + 1);
         }
-        const chBtn = main.querySelector(`[data-ch="${ch.id}"] .ch-nav-sub`);
+        const chBtn = container.querySelector(`[data-ch="${ch.id}"] .ch-nav-sub`);
         if (chBtn) {
           const done = ch.exercises.filter(e => progress.solved[e.id]).length;
           chBtn.textContent = `${done}/${ch.exercises.length} exos ${done === ch.exercises.length ? '✓' : ''}`;
         }
       },
       onNext: state.courseExIdx < ch.exercises.length - 1
-        ? () => { state.courseExIdx++; renderCoursTab(main); }
+        ? () => { state.courseExIdx++; renderChaptersView(container); }
         : chIdx < COURSE.length - 1
-          ? () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); }
+          ? () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); }
           : null,
-      nextLabel: state.courseExIdx < ch.exercises.length - 1 ? `Exercice ${state.courseExIdx + 2} du chapitre →` : 'Chapitre suivant →'
+      nextLabel: state.courseExIdx < ch.exercises.length - 1 ? `EXERCICE ${state.courseExIdx + 2} →` : 'CHAPITRE SUIVANT →'
     });
 
-    const prevBtn = main.querySelector('#prev-ch');
-    if (prevBtn) prevBtn.onclick = () => { state.chapterId = COURSE[chIdx - 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
-    const nextBtn = main.querySelector('#next-ch');
-    if (nextBtn) nextBtn.onclick = () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderCoursTab(main); window.scrollTo(0, 0); };
-    const goConc = main.querySelector('#go-concours');
+    const prevBtn = container.querySelector('#prev-ch');
+    if (prevBtn) prevBtn.onclick = () => { state.chapterId = COURSE[chIdx - 1].id; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
+    const nextBtn = container.querySelector('#next-ch');
+    if (nextBtn) nextBtn.onclick = () => { state.chapterId = COURSE[chIdx + 1].id; state.courseExIdx = 0; renderChaptersView(container); window.scrollTo(0, 0); };
+    const goConc = container.querySelector('#go-concours');
     if (goConc) goConc.onclick = () => switchTab('concours');
   }
 
+  function renderComplexitiesFiche(container) {
+    container.innerHTML = `
+      <div class="fiche-wrap">
+        <div class="fiche-banner" style="--fc:#2563EB">
+          <h1 class="page-h1">⚡ Fiche Mémo Complexités &amp; Structures CPGE</h1>
+          <p class="page-sub">À connaître sur le bout des doigts pour justifier la complexité en temps et en espace aux écrits et aux oraux (X-ENS, Mines, Centrale, CCINP).</p>
+        </div>
+        ${FICHES.complexities.map(cat => `
+          <section class="lesson-sec fiche-sec">
+            <h2 class="lesson-sec-title" style="color:${cat.color}">${formatProse(cat.category)}</h2>
+            <div class="table-scroll">
+              <table class="lesson-table">
+                <thead><tr><th>Opération / Algorithme</th><th>Moyen</th><th>Pire cas</th><th>Remarque Major</th></tr></thead>
+                <tbody>
+                  ${cat.rows.map(r => `
+                    <tr>
+                      <td><strong>${formatProse(r.op)}</strong></td>
+                      <td>${formatProse(r.avg)}</td>
+                      <td>${formatProse(r.worst)}</td>
+                      <td>${formatProse(r.note)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderProofsFiche(container) {
+    container.innerHTML = `
+      <div class="fiche-wrap">
+        <div class="fiche-banner" style="--fc:#059669">
+          <h1 class="page-h1">🧠 Preuves d'Algorithmes : Terminaison, Invariants &amp; Complexité</h1>
+          <p class="page-sub">Ce qui fait passer une copie de 12/20 à 19/20 aux concours : la rédaction mathématique rigoureuse de chaque preuve.</p>
+        </div>
+        <div class="proofs-grid">
+          ${FICHES.proofs.map(p => `
+            <article class="lesson-sec proof-card" style="border-top:4px solid ${p.color}">
+              <div class="ch-banner-top"><span class="tag-pill" style="--tag-c:${p.color}">${escapeHtml(p.badge)}</span></div>
+              <h2 class="lesson-sec-title">${escapeHtml(p.title)}</h2>
+              <ol class="proof-steps">${p.steps.map(st => `<li>${formatProse(st)}</li>`).join('')}</ol>
+              <pre class="code-static">${highlightPython(p.example)}</pre>
+            </article>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSqlFiche(container) {
+    container.innerHTML = `
+      <div class="fiche-wrap">
+        <div class="fiche-banner" style="--fc:#0891B2">
+          <h1 class="page-h1">🗄️ Mémo SQL &amp; Bases de Données Relationnelles CPGE</h1>
+          <p class="page-sub">Les bases de données représentent 20% à 25% des épreuves ITC : maîtrise les jointures, agrégats, HAVING et les pièges de NULL.</p>
+        </div>
+        ${FICHES.sqlGuide.map(sec => `
+          <section class="lesson-sec" style="border-left:5px solid ${sec.color}">
+            <h2 class="lesson-sec-title">${escapeHtml(sec.title)}</h2>
+            <div class="lesson-prose">${formatProse(sec.content)}</div>
+            <pre class="code-static" style="margin-top:10px">${highlightPython(sec.code)}</pre>
+          </section>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderTrapsFiche(container) {
+    container.innerHTML = `
+      <div class="fiche-wrap">
+        <div class="fiche-banner" style="--fc:#FF4B4B">
+          <h1 class="page-h1">🚨 Top 15 des Pièges Mortels aux Concours Python</h1>
+          <p class="page-sub">Évite les erreurs classiques qui font perdre des points faciles à l'écrit et en TP d'oral.</p>
+        </div>
+        <div class="traps-grid">
+          ${FICHES.traps.map(t => `
+            <article class="lesson-sec trap-card">
+              <div class="trap-head"><span class="trap-num">#${t.num}</span><h3>${escapeHtml(t.title)}</h3></div>
+              <div class="trap-compare">
+                <div class="trap-col trap-bad">
+                  <div class="tc-lbl">❌ Piège classique</div>
+                  <pre class="code-static">${highlightPython(t.bad)}</pre>
+                </div>
+                <div class="trap-col trap-good">
+                  <div class="tc-lbl">✅ Réflexe Major</div>
+                  <pre class="code-static">${highlightPython(t.good)}</pre>
+                </div>
+              </div>
+              <div class="trap-why">${formatProse(t.why)}</div>
+            </article>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
   // ============================================================
-  // 7. RENDU ONGLET 2 : BANQUE CONCOURS (206 EXERCICES)
+  // 11. ONGLET 3 : BANQUE CONCOURS (206 EXOS) + MODE ÉPREUVE CHRONO
   // ============================================================
+
+  function stopExamTimer() {
+    if (state.examTimer) {
+      clearInterval(state.examTimer);
+      state.examTimer = null;
+    }
+  }
+
+  function startExamSimulation(targetConcours = 'Mix Prépa') {
+    stopExamTimer();
+    const pool = targetConcours === 'Mix Prépa'
+      ? CONCOURS.slice()
+      : CONCOURS.filter(e => e.concours === targetConcours);
+    // Choisir 3 exercices progressifs (diff 1-2, 2-3, 3-4)
+    const shuffled = pool.slice().sort(() => Math.random() - 0.5);
+    const chosen = shuffled.slice(0, Math.min(3, shuffled.length));
+    state.examSession = {
+      concours: targetConcours,
+      exercises: chosen,
+      idx: 0,
+      solvedIds: new Set(),
+      endTs: Date.now() + 30 * 60 * 1000,
+      finished: false
+    };
+    renderActiveTab();
+  }
+
+  function renderExamSimulation(main) {
+    const sess = state.examSession;
+    const ex = sess.exercises[sess.idx];
+    const score20 = Math.round((sess.solvedIds.size / sess.exercises.length) * 20);
+
+    if (sess.finished) {
+      stopExamTimer();
+      main.innerHTML = `
+        <div class="exam-finish-card">
+          ${LP.mascotSvg(score20 >= 14 ? 'celebrate' : 'happy', 92)}
+          <h1>Épreuve ${escapeHtml(sess.concours)} terminée !</h1>
+          <div class="exam-grade">${score20}<span>/20</span></div>
+          <p class="page-sub">${sess.solvedIds.size} exercice${sess.solvedIds.size > 1 ? 's' : ''} entièrement validé${sess.solvedIds.size > 1 ? 's' : ''} sur ${sess.exercises.length}.</p>
+          <div class="exam-fin-list">
+            ${sess.exercises.map((e, i) => `
+              <div class="ef-row ${sess.solvedIds.has(e.id) ? 'ok' : 'ko'}">
+                <span>${sess.solvedIds.has(e.id) ? '✓' : '✗'} Exercice ${i + 1} — ${escapeHtml(e.title)}</span>
+                <span class="tag-subtle">${escapeHtml(e.concours)}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="exam-fin-actions">
+            <button class="duo-btn duo-btn-blue" id="exam-new" type="button">🔄 Nouvelle Épreuve</button>
+            <button class="duo-btn duo-btn-ghost" id="exam-exit" type="button">Retour à la Banque (206 exos)</button>
+          </div>
+        </div>
+      `;
+      main.querySelector('#exam-new').onclick = () => startExamSimulation(sess.concours);
+      main.querySelector('#exam-exit').onclick = () => { state.examSession = null; renderActiveTab(); };
+      return;
+    }
+
+    main.innerHTML = `
+      <div class="exam-wrap">
+        <div class="exam-top-bar">
+          <div>
+            <span class="tag-pill" style="--tag-c:#FF4B4B">⏱️ MODE ÉPREUVE · ${escapeHtml(sess.concours)}</span>
+            <strong class="exam-clock" id="exam-clock">--:--</strong>
+          </div>
+          <div class="exam-tabs">
+            ${sess.exercises.map((e, i) => `
+              <button class="ex-tab-btn ${i === sess.idx ? 'active' : ''} ${sess.solvedIds.has(e.id) ? 'done' : ''}" data-eidx="${i}" style="--ch-c:#1CB0F6" type="button">
+                ${sess.solvedIds.has(e.id) ? '✓ ' : ''}Sujet ${i + 1}
+              </button>
+            `).join('')}
+          </div>
+          <button class="duo-btn duo-btn-red btn-sm-duo" id="exam-submit" type="button">RENDRE MA COPIE</button>
+        </div>
+        <div id="exam-studio-mount"></div>
+      </div>
+    `;
+
+    function updateClock() {
+      const el = document.getElementById('exam-clock');
+      if (!el || !state.examSession) { stopExamTimer(); return; }
+      const rem = Math.max(0, state.examSession.endTs - Date.now());
+      const m = Math.floor(rem / 60000);
+      const s = Math.floor((rem % 60000) / 1000);
+      el.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      if (rem <= 0) {
+        state.examSession.finished = true;
+        renderExamSimulation(main);
+      }
+    }
+    updateClock();
+    stopExamTimer();
+    state.examTimer = setInterval(updateClock, 1000);
+
+    main.querySelectorAll('[data-eidx]').forEach(btn => {
+      btn.onclick = () => { sess.idx = Number(btn.dataset.eidx); renderExamSimulation(main); };
+    });
+    main.querySelector('#exam-submit').onclick = () => {
+      sess.finished = true;
+      if (sess.solvedIds.size > 0) {
+        awardXp(sess.solvedIds.size * 35, sess.solvedIds.size * 15, { countExtra: true });
+      }
+      renderExamSimulation(main);
+    };
+
+    mountExerciseStudio(main.querySelector('#exam-studio-mount'), ex, {
+      editorHeight: '260px',
+      hideHelpers: true,
+      onSolved: (id) => {
+        sess.solvedIds.add(id);
+        const btn = main.querySelector(`[data-eidx="${sess.idx}"]`);
+        if (btn) { btn.classList.add('done'); btn.textContent = `✓ Sujet ${sess.idx + 1}`; }
+      },
+      onNext: sess.idx < sess.exercises.length - 1 ? () => { sess.idx++; renderExamSimulation(main); } : null,
+      nextLabel: `SUJET ${sess.idx + 2} →`
+    });
+  }
 
   function getFilteredConcours() {
     const f = state.concoursFilter;
@@ -992,6 +2237,11 @@ print(P)
 
   function renderConcoursTab(main) {
     window.GamesUI && window.GamesUI.stopActiveTimer();
+    if (state.examSession) {
+      renderExamSimulation(main);
+      return;
+    }
+
     const concoursList = ['Tous', ...Object.keys(CONCOURS_COLORS)];
     const themesList = ['Tous', ...Array.from(new Set(CONCOURS.map(e => e.theme)))];
     const filtered = getFilteredConcours();
@@ -1011,13 +2261,16 @@ print(P)
               <h1 class="page-h1">Banque Concours <span class="count-pill">${CONCOURS.length} exercices</span></h1>
               <p class="page-sub">X-ENS, Mines-Ponts, Centrale, CCINP, e3a, PT, Agro-Véto &amp; BCE — <strong id="cc-solved-cnt">${solvedConcours}/${CONCOURS.length}</strong> validés.</p>
             </div>
-            <button class="btn-amber" id="btn-rand-concours" type="button">🎲 Aléatoire</button>
+            <div class="cc-hero-actions">
+              <button class="duo-btn duo-btn-blue btn-sm-duo" id="btn-start-exam" type="button">⏱️ Épreuve 30 min</button>
+              <button class="duo-btn duo-btn-amber btn-sm-duo" id="btn-rand-concours" type="button">🎲 Aléatoire</button>
+            </div>
           </div>
 
           <div class="concours-chips">
             ${concoursList.map(c => {
               const cnt = c === 'Tous' ? CONCOURS.length : CONCOURS.filter(e => e.concours === c).length;
-              const col = CONCOURS_COLORS[c] || '#2563eb';
+              const col = CONCOURS_COLORS[c] || '#1CB0F6';
               return `
                 <button class="c-chip ${state.concoursFilter.concours === c ? 'active' : ''}" data-cf="${c}" style="--cc:${col}" type="button">
                   ${c !== 'Tous' ? `<span class="c-dot" style="background:${col}"></span>` : ''}${c} <span class="c-cnt">${cnt}</span>
@@ -1058,8 +2311,8 @@ print(P)
           <div class="cc-list-pane">
             <div class="cc-list-meta">${filtered.length} exercice${filtered.length > 1 ? 's' : ''} affiché${filtered.length > 1 ? 's' : ''}</div>
             <div class="cc-list-scroll" id="cc-list-scroll">
-              ${filtered.length ? filtered.map((ex, idx) => {
-                const col = CONCOURS_COLORS[ex.concours] || '#2563eb';
+              ${filtered.length ? filtered.map(ex => {
+                const col = CONCOURS_COLORS[ex.concours] || '#1CB0F6';
                 const done = !!progress.solved[ex.id];
                 const active = activeEx && ex.id === activeEx.id;
                 return `
@@ -1076,7 +2329,7 @@ print(P)
                     </div>
                   </button>
                 `;
-              }).join('') : '<div class="empty-state">Aucun exercice ne correspond à ces filtres. Essayez d\'élargir votre recherche !</div>'}
+              }).join('') : '<div class="empty-state">Aucun exercice ne correspond à ces filtres.</div>'}
             </div>
           </div>
 
@@ -1088,7 +2341,6 @@ print(P)
       </div>
     `;
 
-    // Bind filters
     main.querySelectorAll('[data-cf]').forEach(b => {
       b.onclick = () => { state.concoursFilter.concours = b.dataset.cf; state.concoursMobileView = 'list'; renderConcoursTab(main); };
     });
@@ -1098,13 +2350,14 @@ print(P)
       main.querySelector('.concours-controls').classList.toggle('filters-open', state.concoursFiltersOpen);
     };
     const searchEl = main.querySelector('#cc-search');
-    searchEl.oninput = () => {
-      state.concoursFilter.search = searchEl.value;
-      renderConcoursListOnly(main);
-    };
+    searchEl.oninput = () => { state.concoursFilter.search = searchEl.value; renderConcoursListOnly(main); };
     main.querySelector('#cc-theme').onchange = (e) => { state.concoursFilter.theme = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
     main.querySelector('#cc-diff').onchange = (e) => { state.concoursFilter.diff = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
     main.querySelector('#cc-status').onchange = (e) => { state.concoursFilter.status = e.target.value; state.concoursMobileView = 'list'; renderConcoursTab(main); };
+    main.querySelector('#btn-start-exam').onclick = () => {
+      const target = state.concoursFilter.concours === 'Tous' ? 'Mix Prépa' : state.concoursFilter.concours;
+      startExamSimulation(target);
+    };
     main.querySelector('#btn-rand-concours').onclick = () => {
       const pool = filtered.length ? filtered : CONCOURS;
       const pick = pool[Math.floor(Math.random() * pool.length)];
@@ -1130,11 +2383,10 @@ print(P)
           if (card) { card.classList.add('is-done'); card.querySelector('.cc-done-mark').textContent = '✓'; }
         },
         onNext: filtered.length > 1 ? () => {
-          const nextEx = filtered[(curIdx + 1) % filtered.length];
-          state.selectedConcoursId = nextEx.id;
+          state.selectedConcoursId = filtered[(curIdx + 1) % filtered.length].id;
           renderConcoursTab(main);
         } : null,
-        nextLabel: 'Exercice concours suivant →'
+        nextLabel: 'EXERCICE CONCOURS SUIVANT →'
       });
     }
   }
@@ -1146,7 +2398,7 @@ print(P)
     if (meta) meta.textContent = `${filtered.length} exercice${filtered.length > 1 ? 's' : ''} affiché${filtered.length > 1 ? 's' : ''}`;
     if (!listWrap) return;
     listWrap.innerHTML = filtered.length ? filtered.map(ex => {
-      const col = CONCOURS_COLORS[ex.concours] || '#2563eb';
+      const col = CONCOURS_COLORS[ex.concours] || '#1CB0F6';
       const done = !!progress.solved[ex.id];
       const active = ex.id === state.selectedConcoursId;
       return `
@@ -1196,7 +2448,7 @@ print(P)
   }
 
   // ============================================================
-  // 8. RENDU ONGLET 3 : LABO & JEUX (MINI-JEUX, BUGS, FLASH QUIZ)
+  // 12. ONGLET 4 : LABO & JEUX (12 MINI-JEUX, 30 BUGS, 24 QUIZ)
   // ============================================================
 
   function renderLaboTab(main) {
@@ -1210,12 +2462,12 @@ print(P)
         <div class="labo-header">
           <div>
             <h1 class="page-h1">Labo Ludique : Jeux, Débogage &amp; Défis Flash</h1>
-            <p class="page-sub">Apprenez en créant de vrais jeux interactifs en Python, en traquant les pièges classiques CPGE et en affûtant vos réflexes.</p>
+            <p class="page-sub">Code de vrais jeux interactifs en Python, traque les pièges classiques CPGE et affûte tes réflexes.</p>
           </div>
           <div class="labo-subtabs">
-            <button class="subtab-btn ${state.laboSub === 'games' ? 'active' : ''}" data-sub="games" style="--st-c:#0d9488" type="button">🎮 Mini-Jeux <span>${gamesSolved}/${ACTIVITIES.games.length}</span></button>
-            <button class="subtab-btn ${state.laboSub === 'bugs' ? 'active' : ''}" data-sub="bugs" style="--st-c:#e11d48" type="button">🐛 Bugs <span>${bugsSolved}/${ACTIVITIES.debugs.length}</span></button>
-            <button class="subtab-btn ${state.laboSub === 'quiz' ? 'active' : ''}" data-sub="quiz" style="--st-c:#d97706" type="button">⚡ Quiz Flash <span>${quizSolved}/${ACTIVITIES.quizzes.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'games' ? 'active' : ''}" data-sub="games" style="--st-c:#1CB0F6" type="button">🎮 Mini-Jeux <span>${gamesSolved}/${ACTIVITIES.games.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'bugs' ? 'active' : ''}" data-sub="bugs" style="--st-c:#FF4B4B" type="button">🐛 Bugs <span>${bugsSolved}/${ACTIVITIES.debugs.length}</span></button>
+            <button class="subtab-btn ${state.laboSub === 'quiz' ? 'active' : ''}" data-sub="quiz" style="--st-c:#FF9600" type="button">⚡ Quiz Flash <span>${quizSolved}/${ACTIVITIES.quizzes.length}</span></button>
           </div>
         </div>
         <div id="labo-body"></div>
@@ -1288,7 +2540,7 @@ print(P)
         state.selectedGameId = ACTIVITIES.games[(gIdx + 1) % ACTIVITIES.games.length].id;
         renderGamesSub(container);
       },
-      nextLabel: 'Mini-jeu suivant →'
+      nextLabel: 'MINI-JEU SUIVANT →'
     });
 
     window.GamesUI.mountGame(container.querySelector('#game-board-pane'), game, () => editor.getValue());
@@ -1302,14 +2554,14 @@ print(P)
 
     container.innerHTML = `
       <div class="bug-cat-bar ${state.bugMobileView === 'editor' ? 'mob-hide-on-edit' : ''}">
-        ${cats.map(c => `<button class="c-chip ${state.bugCategory === c ? 'active' : ''}" data-bcat="${escapeHtml(c)}" style="--cc:#e11d48" type="button">${escapeHtml(c)}</button>`).join('')}
+        ${cats.map(c => `<button class="c-chip ${state.bugCategory === c ? 'active' : ''}" data-bcat="${escapeHtml(c)}" style="--cc:#FF4B4B" type="button">${escapeHtml(c)}</button>`).join('')}
       </div>
       <div class="bugs-split view-${state.bugMobileView}">
         <div class="bugs-list">
           ${filtered.map(d => `
-            <button class="cc-item ${d.id === bug.id ? 'active' : ''} ${progress.solved[d.id] ? 'is-done' : ''}" data-bid="${d.id}" style="--cc:#e11d48" type="button">
+            <button class="cc-item ${d.id === bug.id ? 'active' : ''} ${progress.solved[d.id] ? 'is-done' : ''}" data-bid="${d.id}" style="--cc:#FF4B4B" type="button">
               <div class="cc-item-top">
-                <span class="cc-badge" style="color:#e11d48;background:color-mix(in srgb, #e11d48 12%, transparent)">${escapeHtml(d.category)}</span>
+                <span class="cc-badge" style="color:#FF4B4B;background:color-mix(in srgb, #FF4B4B 12%, transparent)">${escapeHtml(d.category)}</span>
                 <span class="cc-done-mark">${progress.solved[d.id] ? '✓' : ''}</span>
               </div>
               <div class="cc-item-title">${escapeHtml(d.title)}</div>
@@ -1340,7 +2592,7 @@ print(P)
 
     const bIdx = filtered.indexOf(bug);
     mountExerciseStudio(container.querySelector('#bug-studio-mount'), bug, {
-      accent: '#e11d48',
+      accent: '#FF4B4B',
       isDebug: true,
       editorHeight: '220px',
       onSolved: (id) => {
@@ -1352,7 +2604,7 @@ print(P)
         renderBugsSub(container);
         if (window.innerWidth <= 980) window.scrollTo(0, 0);
       } : null,
-      nextLabel: 'Bug suivant →'
+      nextLabel: 'BUG SUIVANT →'
     });
   }
 
@@ -1366,7 +2618,7 @@ print(P)
       <div class="quiz-top">
         <div class="quiz-filters">
           ${['Tous', 'Sortie Python', 'Complexité'].map(k => `
-            <button class="c-chip ${state.quizFilter === k ? 'active' : ''}" data-qk="${k}" style="--cc:#d97706" type="button">${k}</button>
+            <button class="c-chip ${state.quizFilter === k ? 'active' : ''}" data-qk="${k}" style="--cc:#FF9600" type="button">${k}</button>
           `).join('')}
         </div>
         <div class="quiz-score-pill">🔥 Série : <strong>${state.quizStreak}</strong> · Question <strong>${state.quizIdx + 1}</strong>/${pool.length}</div>
@@ -1404,13 +2656,13 @@ print(P)
         </div>
 
         <div class="quiz-nav">
-          <button class="btn-secondary" id="q-prev" type="button">← Précédent</button>
+          <button class="duo-btn duo-btn-ghost btn-sm-duo" id="q-prev" type="button">← Précédent</button>
           <div class="quiz-dots">
             ${pool.map((item, idx) => `
               <button class="q-dot ${idx === state.quizIdx ? 'cur' : ''} ${progress.solved[item.id] ? 'ok' : ''}" data-qi="${idx}" title="Question ${idx + 1}"></button>
             `).join('')}
           </div>
-          <button class="btn-primary-sm" id="q-next" type="button">Question suivante →</button>
+          <button class="duo-btn duo-btn-blue btn-sm-duo" id="q-next" type="button">Suivante →</button>
         </div>
       </div>
     `;
@@ -1451,7 +2703,7 @@ print(P)
   }
 
   // ============================================================
-  // 9. RENDU ONGLET 4 : BAC À SABLE PYTHON LIBRE
+  // 13. ONGLET 5 : BAC À SABLE PYTHON LIBRE
   // ============================================================
 
   function renderSandboxTab(main) {
@@ -1461,16 +2713,16 @@ print(P)
         <div class="sandbox-head">
           <div>
             <h1 class="page-h1">Bac à sable Python CPGE</h1>
-            <p class="page-sub">Expérimentez librement, chronométrez le nombre d'opérations de vos algorithmes et testez les classiques prépa.</p>
+            <p class="page-sub">Expérimente librement, chronomètre le nombre d'opérations de tes algorithmes et teste les classiques prépa.</p>
           </div>
           <div class="sandbox-templates">
             <span class="tpl-lbl">Modèles :</span>
-            ${SANDBOX_TEMPLATES.map((t, i) => `<button class="c-chip" data-tpl="${i}" style="--cc:#0284c7" type="button">${escapeHtml(t.name)}</button>`).join('')}
+            ${SANDBOX_TEMPLATES.map((t, i) => `<button class="c-chip" data-tpl="${i}" style="--cc:#1CB0F6" type="button">${escapeHtml(t.name)}</button>`).join('')}
           </div>
         </div>
 
         <div class="sandbox-grid">
-          <div class="studio-card" style="--accent:#0284c7">
+          <div class="studio-card" style="--accent:#1CB0F6">
             <div class="studio-toolbar">
               <div class="toolbar-left">
                 <span class="file-tab"><span class="dot-py"></span>bac_a_sable.py</span>
@@ -1478,7 +2730,7 @@ print(P)
               </div>
               <div class="toolbar-actions">
                 <button class="btn-ghost" id="sb-clear" type="button">Effacer</button>
-                <button class="btn-run" id="sb-run" type="button" style="--btn-c:#0284c7">▶ Exécuter le script</button>
+                <button class="btn-run duo-btn duo-btn-blue" id="sb-run" type="button">▶ EXÉCUTER</button>
               </div>
             </div>
             <div id="sb-editor"></div>
@@ -1489,7 +2741,7 @@ print(P)
               <strong>Console de sortie</strong>
               <span id="sb-stats" class="console-stats">Prêt</span>
             </div>
-            <div id="sb-output" class="console-body">Cliquez sur <strong>Exécuter le script</strong> (ou <code>Ctrl+Entrée</code>) pour lancer votre code Python !</div>
+            <div id="sb-output" class="console-body">Clique sur <strong>EXÉCUTER</strong> (ou <code>Ctrl+Entrée</code>) pour lancer ton code Python !</div>
           </div>
         </div>
       </div>
@@ -1537,19 +2789,21 @@ print(P)
   }
 
   // ============================================================
-  // 10. MODAL DE PROGRESSION & STATISTIQUES PAR CONCOURS
+  // 14. ONGLET 6 : LIGUES, PROFIL, QUÊTES & MAÎTRISE CONCOURS
   // ============================================================
 
-  function openProgressModal() {
-    const existing = document.getElementById('progress-modal');
-    if (existing) existing.remove();
-
-    const rank = getRankInfo(progress.xp);
+  function renderLiguesTab(main) {
+    window.GamesUI && window.GamesUI.stopActiveTimer();
+    const lg = getCurrentLeague(progress.xp);
+    const totalLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest').length, 0);
+    const doneLessons = PARCOURS.reduce((a, u) => a + u.nodes.filter(n => n.type !== 'chest' && progress.pathDone[n.id]).length, 0);
     const courseTotal = COURSE.reduce((a, c) => a + c.exercises.length, 0);
     const courseDone = COURSE.reduce((a, c) => a + c.exercises.filter(e => progress.solved[e.id]).length, 0);
+    const concoursDone = CONCOURS.filter(e => progress.solved[e.id]).length;
     const gamesDone = ACTIVITIES.games.filter(g => progress.solved[g.id]).length;
     const bugsDone = ACTIVITIES.debugs.filter(d => progress.solved[d.id]).length;
     const quizDone = ACTIVITIES.quizzes.filter(q => progress.solved[q.id]).length;
+    const quests = getDailyQuests();
 
     const concoursBars = Object.keys(CONCOURS_COLORS).map(c => {
       const items = CONCOURS.filter(e => e.concours === c);
@@ -1564,51 +2818,105 @@ print(P)
       `;
     }).join('');
 
-    const modal = document.createElement('div');
-    modal.id = 'progress-modal';
-    modal.className = 'modal-backdrop';
-    modal.innerHTML = `
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div>
-            <div class="tag-pill" style="--tag-c:${rank.color}">${rank.title}</div>
-            <h2 class="modal-title">Votre Progression Prépa</h2>
+    main.innerHTML = `
+      <div class="ligues-wrap">
+        <div class="profile-hero-card">
+          <div class="phc-left">
+            ${LP.mascotSvg('celebrate', 82)}
+            <div>
+              <div class="tag-pill" style="--tag-c:${lg.color}">${lg.icon} ${escapeHtml(lg.name)}</div>
+              <h1 class="phc-title">Tableau de Bord Major CPGE</h1>
+              <p class="page-sub">${getSolvedCount()}/${getTotalActivities()} activités accomplies · Record de flamme : ${progress.bestStreak} jour${progress.bestStreak > 1 ? 's' : ''}</p>
+            </div>
           </div>
-          <button class="btn-ghost" id="close-modal" type="button">✕ Fermer</button>
+          <div class="phc-actions">
+            <button class="duo-btn duo-btn-blue btn-sm-duo" id="lg-open-shop" type="button">🛍️ Boutique &amp; Vies</button>
+            <button class="duo-btn duo-btn-amber btn-sm-duo" id="lg-open-flame" type="button">🔥 Flamme (${progress.streakDays}j)</button>
+          </div>
         </div>
-        <div class="modal-kpis">
-          <div class="kpi-box"><div class="kpi-val" style="color:#2563eb">${courseDone}/${courseTotal}</div><div class="kpi-lbl">Exos de Cours</div></div>
-          <div class="kpi-box"><div class="kpi-val" style="color:#059669">${CONCOURS.filter(e => progress.solved[e.id]).length}/${CONCOURS.length}</div><div class="kpi-lbl">Concours</div></div>
+
+        <div class="modal-kpis ligue-kpis">
+          <div class="kpi-box"><div class="kpi-val" style="color:#1CB0F6">${doneLessons}/${totalLessons}</div><div class="kpi-lbl">Leçons Parcours</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#2563EB">${courseDone}/${courseTotal}</div><div class="kpi-lbl">Exos de Cours</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#059669">${concoursDone}/${CONCOURS.length}</div><div class="kpi-lbl">Concours</div></div>
           <div class="kpi-box"><div class="kpi-val" style="color:#0d9488">${gamesDone}/${ACTIVITIES.games.length}</div><div class="kpi-lbl">Mini-Jeux</div></div>
-          <div class="kpi-box"><div class="kpi-val" style="color:#e11d48">${bugsDone}/${ACTIVITIES.debugs.length}</div><div class="kpi-lbl">Chasse aux Bugs</div></div>
-          <div class="kpi-box"><div class="kpi-val" style="color:#d97706">${quizDone}/${ACTIVITIES.quizzes.length}</div><div class="kpi-lbl">Défis Flash</div></div>
-          <div class="kpi-box"><div class="kpi-val" style="color:${rank.color}">${progress.xp}</div><div class="kpi-lbl">XP Cumulés</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#FF4B4B">${bugsDone}/${ACTIVITIES.debugs.length}</div><div class="kpi-lbl">Bugs Corrigés</div></div>
+          <div class="kpi-box"><div class="kpi-val" style="color:#FF9600">${quizDone}/${ACTIVITIES.quizzes.length}</div><div class="kpi-lbl">Défis Flash</div></div>
         </div>
-        <h3 class="modal-sec-title">Maîtrise par Concours</h3>
-        <div class="pbar-grid">${concoursBars}</div>
-        <div class="modal-foot">
-          <button class="btn-ghost" id="reset-progress" type="button">Réinitialiser ma progression</button>
-        </div>
+
+        <section class="lesson-sec">
+          <h2 class="lesson-sec-title">🎯 Quêtes du Jour</h2>
+          <div class="dw-quests-list">
+            ${quests.map(q => {
+              const pct = Math.min(100, Math.round((q.cur / q.target) * 100));
+              const done = q.cur >= q.target;
+              return `
+                <div class="dw-quest-item">
+                  <div class="dw-q-top">
+                    <span>${q.icon} ${escapeHtml(q.title)}</span>
+                    ${done && !q.claimed
+                      ? `<button class="dw-claim-btn" data-claim-lg="${q.id}" type="button">Réclamer +${q.reward} 💎</button>`
+                      : `<span class="dw-q-cnt">${q.claimed ? '✓ Réclamée' : `${q.cur}/${q.target}`}</span>`}
+                  </div>
+                  <div class="dw-bar"><div class="dw-bar-fill" style="width:${pct}%;background:${done ? '#58CC02' : '#1CB0F6'}"></div></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="lesson-sec">
+          <h2 class="lesson-sec-title">🛡️ Échelle des Ligues Prépa</h2>
+          <div class="leagues-ladder">
+            ${FICHES.leagues.map(item => {
+              const unlocked = progress.xp >= item.minXp;
+              const isCur = item.id === lg.id;
+              return `
+                <div class="league-row ${isCur ? 'is-current' : ''} ${unlocked ? '' : 'is-locked'}">
+                  <span class="lr-ico">${item.icon}</span>
+                  <div class="lr-meta">
+                    <strong>${escapeHtml(item.name)} ${isCur ? '<span class="tag-pill" style="--tag-c:#1CB0F6">Actuelle</span>' : ''}</strong>
+                    <span class="muted-mini">${escapeHtml(item.desc)}</span>
+                  </div>
+                  <span class="lr-xp">${item.minXp} XP</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="lesson-sec">
+          <h2 class="lesson-sec-title">🏆 Maîtrise par Concours</h2>
+          <div class="pbar-grid">${concoursBars}</div>
+          <div class="modal-foot">
+            <button class="btn-ghost" id="reset-all-progress" type="button">↺ Réinitialiser toute la progression</button>
+          </div>
+        </section>
       </div>
     `;
-    document.body.appendChild(modal);
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-    modal.querySelector('#close-modal').onclick = () => modal.remove();
-    modal.querySelector('#reset-progress').onclick = () => {
-      if (confirm('Effacer toute votre progression et vos brouillons enregistrés ?')) {
-        progress.solved = {}; progress.drafts = {}; progress.quizDone = {}; progress.xp = 0; progress.streak = 0;
-        saveProgress(); updateHeaderProgress(); modal.remove(); renderActiveTab();
+
+    main.querySelector('#lg-open-shop').onclick = () => openHeartsShopModal('shop');
+    main.querySelector('#lg-open-flame').onclick = openFlameModal;
+    main.querySelectorAll('[data-claim-lg]').forEach(btn => {
+      btn.onclick = () => { if (claimDailyQuest(btn.dataset.claimLg)) renderLiguesTab(main); };
+    });
+    main.querySelector('#reset-all-progress').onclick = () => {
+      if (confirm('Effacer toute ta progression, ta flamme et tes brouillons enregistrés ?')) {
+        localStorage.removeItem(STORAGE_KEY);
+        location.reload();
       }
     };
   }
 
   // ============================================================
-  // 11. NAVIGATION PRINCIPALE & MONTAGE
+  // 15. SHELL DUOLINGO 3 COLONNES & MONTAGE INITIAL
   // ============================================================
 
   function switchTab(tabName) {
+    if (tabName !== 'concours') stopExamTimer();
     state.tab = tabName;
-    document.querySelectorAll('.nav-tab, .mob-nav-btn').forEach(btn => {
+    state.activePopoverNodeId = null;
+    document.querySelectorAll('.duo-nav-item, .mob-nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     renderActiveTab();
@@ -1617,77 +2925,112 @@ print(P)
 
   function renderActiveTab() {
     const main = document.getElementById('app-main');
+    const rightRail = document.getElementById('duo-right-rail');
+    const shell = document.getElementById('duo-shell');
     if (!main) return;
-    if (state.tab === 'cours') renderCoursTab(main);
+
+    // Afficher le rail droit gamifié Duolingo sur Parcours et Ligues ; donner toute la largeur aux éditeurs sur Cours/Concours/Labo/Console
+    const showRightRail = state.tab === 'parcours' || state.tab === 'ligues';
+    if (rightRail && shell) {
+      rightRail.classList.toggle('hidden', !showRightRail);
+      shell.classList.toggle('wide-center', !showRightRail);
+      if (showRightRail) renderRightRail(rightRail);
+    }
+
+    if (state.tab === 'parcours') renderParcoursTab(main);
+    else if (state.tab === 'cours') renderCoursTab(main);
     else if (state.tab === 'concours') renderConcoursTab(main);
     else if (state.tab === 'labo') renderLaboTab(main);
-    else renderSandboxTab(main);
+    else if (state.tab === 'sandbox') renderSandboxTab(main);
+    else renderLiguesTab(main);
+
+    updateStatusDisplays();
   }
 
   function init() {
     const root = document.getElementById('app');
-    const laboTotal = ACTIVITIES.games.length + ACTIVITIES.debugs.length + ACTIVITIES.quizzes.length;
+    const navItems = [
+      { id: 'parcours', ico: '🗺️', label: 'PARCOURS', mob: 'Parcours' },
+      { id: 'cours', ico: '📖', label: 'COURS & FICHES', mob: 'Cours' },
+      { id: 'concours', ico: '🏆', label: 'CONCOURS', mob: 'Concours' },
+      { id: 'labo', ico: '🎮', label: 'LABO & JEUX', mob: 'Labo' },
+      { id: 'sandbox', ico: '⚡', label: 'BAC À SABLE', mob: 'Console' },
+      { id: 'ligues', ico: '🛡️', label: 'LIGUES & STATS', mob: 'Profil' }
+    ];
+
     root.innerHTML = `
-      <header class="top-nav">
-        <div class="top-nav-inner">
-          <button class="brand" id="brand-home" type="button">
-            <svg class="brand-logo" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-              <rect width="36" height="36" rx="10" fill="#2563eb"/>
-              <path d="M11 13.5C11 11.6 12.6 10 14.5 10H20.5C22.4 10 24 11.6 24 13.5V16.5H16.5C14.6 16.5 13 18.1 13 20V22H11V13.5Z" fill="#ffffff"/>
-              <path d="M25 22.5C25 24.4 23.4 26 21.5 26H15.5C13.6 26 12 24.4 12 22.5V19.5H19.5C21.4 19.5 23 17.9 23 16V14H25V22.5Z" fill="#fbbf24"/>
-              <circle cx="15" cy="13.2" r="1.2" fill="#2563eb"/>
-              <circle cx="21" cy="22.8" r="1.2" fill="#2563eb"/>
-            </svg>
-            <span class="brand-text">
-              <span class="brand-name">PyPrépa <strong>Major</strong></span>
-              <span class="brand-tag">CPGE · Niveau 0 → X-ENS</span>
-            </span>
+      <div class="duo-shell" id="duo-shell">
+        <aside class="duo-left-sidebar" aria-label="Navigation principale">
+          <button class="duo-brand" id="brand-home" type="button">
+            ${LP.mascotSvg('happy', 38)}
+            <span class="duo-brand-wordmark">PyPrépa</span>
           </button>
 
-          <nav class="nav-tabs" aria-label="Navigation principale">
-            <button class="nav-tab active" data-tab="cours" style="--nt-c:#2563eb" type="button">
-              <span class="nt-ico">📘</span><span>Cours Complet</span><span class="nt-cnt">12 ch.</span>
-            </button>
-            <button class="nav-tab" data-tab="concours" style="--nt-c:#059669" type="button">
-              <span class="nt-ico">🏆</span><span>Banque Concours</span><span class="nt-cnt">${CONCOURS.length}</span>
-            </button>
-            <button class="nav-tab" data-tab="labo" style="--nt-c:#e11d48" type="button">
-              <span class="nt-ico">🎮</span><span>Labo &amp; Jeux</span><span class="nt-cnt">${laboTotal}</span>
-            </button>
-            <button class="nav-tab" data-tab="sandbox" style="--nt-c:#0284c7" type="button">
-              <span class="nt-ico">⚡</span><span>Bac à sable</span>
-            </button>
+          <nav class="duo-left-nav">
+            ${navItems.map(n => `
+              <button class="duo-nav-item ${n.id === state.tab ? 'active' : ''}" data-tab="${n.id}" type="button">
+                <span class="dni-ico">${n.ico}</span>
+                <span class="dni-lbl">${n.label}</span>
+              </button>
+            `).join('')}
           </nav>
 
-          <button class="progress-pill" id="hdr-progress" type="button" title="Voir vos statistiques de progression"></button>
-        </div>
-      </header>
+          <div class="duo-sidebar-foot">
+            <div class="dsf-badge">CPGE · Niv. 0 → Major X-ENS</div>
+            <div class="dsf-cnt">${getTotalActivities()} activités vérifiées</div>
+          </div>
+        </aside>
 
-      <main id="app-main" class="app-main"></main>
+        <div class="duo-center-col">
+          <header class="duo-mobile-topbar">
+            <button class="duo-mob-brand" id="mob-brand-home" type="button">
+              ${LP.mascotSvg('happy', 30)}
+              <span>PyPrépa</span>
+            </button>
+            <div class="duo-stats-slot"></div>
+          </header>
+
+          <div class="duo-desktop-topstrip">
+            <div class="duo-stats-slot"></div>
+          </div>
+
+          <main id="app-main" class="app-main"></main>
+        </div>
+
+        <aside class="duo-right-rail" id="duo-right-rail" aria-label="Progression et quêtes"></aside>
+      </div>
 
       <nav class="mobile-bottom-nav" aria-label="Navigation mobile">
-        <button class="mob-nav-btn active" data-tab="cours" style="--nt-c:#2563eb" type="button">
-          <span class="mnb-ico">📘</span><span class="mnb-lbl">Cours</span>
-        </button>
-        <button class="mob-nav-btn" data-tab="concours" style="--nt-c:#059669" type="button">
-          <span class="mnb-ico">🏆</span><span class="mnb-lbl">Concours</span>
-        </button>
-        <button class="mob-nav-btn" data-tab="labo" style="--nt-c:#e11d48" type="button">
-          <span class="mnb-ico">🎮</span><span class="mnb-lbl">Labo</span>
-        </button>
-        <button class="mob-nav-btn" data-tab="sandbox" style="--nt-c:#0284c7" type="button">
-          <span class="mnb-ico">⚡</span><span class="mnb-lbl">Console</span>
-        </button>
+        ${navItems.slice(0, 5).map(n => `
+          <button class="mob-nav-btn ${n.id === state.tab ? 'active' : ''}" data-tab="${n.id}" type="button">
+            <span class="mnb-ico">${n.ico}</span>
+            <span class="mnb-lbl">${n.mob}</span>
+          </button>
+        `).join('')}
       </nav>
     `;
 
-    document.querySelectorAll('.nav-tab, .mob-nav-btn').forEach(btn => {
+    document.querySelectorAll('.duo-nav-item, .mob-nav-btn').forEach(btn => {
       btn.onclick = () => switchTab(btn.dataset.tab);
     });
-    document.getElementById('brand-home').onclick = () => switchTab('cours');
-    document.getElementById('hdr-progress').onclick = openProgressModal;
+    document.getElementById('brand-home').onclick = () => switchTab('parcours');
+    document.getElementById('mob-brand-home').onclick = () => switchTab('parcours');
 
-    updateHeaderProgress();
+    // Fermer un popover de nœud si on clique en dehors
+    document.addEventListener('click', (e) => {
+      if (state.activePopoverNodeId && !e.target.closest('.path-node-anchor')) {
+        state.activePopoverNodeId = null;
+        if (state.tab === 'parcours') renderParcoursTab(document.getElementById('app-main'));
+      }
+    });
+
+    // Mise à jour périodique de la régénération des vies
+    setInterval(() => {
+      const before = progress.hearts;
+      syncHeartsRegen();
+      if (progress.hearts !== before) updateStatusDisplays();
+    }, 30000);
+
     renderActiveTab();
   }
 
